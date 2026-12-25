@@ -1,14 +1,12 @@
 # Where could AI Router Starter go next?
 
-[Version 1.0.0](https://github.com/AmigoUK/Ai-Router-Starter/releases/tag/v1.0.0) runs offline. You can already rank providers, block a candidate, exclude authors from review and check a delivery plan. The nine tests show which guarantees the examples actually provide.
+[Version 1.1.0](https://github.com/AmigoUK/Ai-Router-Starter/releases/tag/v1.1.0) runs offline. You can already rank providers, block a candidate, exclude authors from review and check a delivery plan. The 16 tests show which guarantees the examples actually provide.
 
-The ideas below are proposals. Each includes a small experiment you could build on a fork. No release dates have been set.
+## 1. Shipped in v1.1.0 — try your own team
 
-## 1. Try your own team without editing Python
+Edit [example.json](example.json) to compare two teams or budgets. Run `python3 -B routing.py --config example.json`. Try a quota of 110% to see the validation error.
 
-Move provider names, roles, quotas and blocked status into a scenario file. A team could compare a quiet Monday with a Friday when its preferred reviewer has almost run out of quota.
-
-**First experiment.** Load a JSON file that reproduces the 41 versus 83 point example in the [README](README.md). Reject a quota of 110% with an error that identifies the field.
+The remaining ideas are proposals. Each includes an experiment you can try on a fork.
 
 ## 2. See the trade-offs behind a decision
 

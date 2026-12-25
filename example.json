@@ -1,0 +1,16 @@
+{
+  "providers": {
+    "zai":    {"left": 55, "elapsed": 50},
+    "claude": {"left": 20, "elapsed": 50, "protect": true, "minimum": {"code": 20, "review": 20}},
+    "codex":  {"left": 70, "elapsed": 50, "protect": true},
+    "gemini": {"left": 90, "elapsed": 50}
+  },
+  "roles": {
+    "code": ["zai", "claude", "codex", "gemini"],
+    "review": ["codex", "zai", "gemini", "claude"]
+  },
+  "economy": true,
+  "blocked": [],
+  "review_blocked": ["codex"],
+  "reserve": "zai"
+}
