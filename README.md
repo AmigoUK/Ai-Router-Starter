@@ -1,6 +1,6 @@
 # AI Router Starter
 
-[Po polsku](README.pl.md) · [Download v1.0.0](https://github.com/AmigoUK/Ai-Router-Starter/archive/refs/tags/v1.0.0.zip)
+[Po polsku](README.pl.md) · [Download v1.0.0](https://github.com/AmigoUK/Ai-Router-Starter/archive/refs/tags/v1.0.0.zip) · [Roadmap and suggested experiments](ROADMAP.md)
 
 Why would a router give a coding task to GLM with **41 points** when Gemini scored **83**? Run this small Python simulation to see how a weekly quota policy changes the order of candidates. Then try choosing an independent reviewer when the preferred provider is unavailable.
 
@@ -71,6 +71,10 @@ Keep the original orders separate from the proposed plan. The validator checks t
 `Budget(left, elapsed)` takes two percentages from 0 to 100. Each provider has one weekly window. A missing reading gives a neutral 50% for scoring and skips the minimum quota check. The simulation assumes all supplied readings are current.
 
 The example covers routing decisions and validation. Connecting live providers, running generated code, isolating processes and managing a work queue are outside its scope. See [test_demo.py](test_demo.py) for the cases covered.
+
+## Possible next steps
+
+Explore [six proposals](ROADMAP.md), from configurable scenarios and specialist teams to independent checks that catch impossible journeys. Each proposal includes a practical benefit and a way to test it.
 
 ## Licence
 

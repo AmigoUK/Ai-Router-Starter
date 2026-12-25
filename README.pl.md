@@ -1,6 +1,6 @@
 # AI Router Starter
 
-[English](README.md)
+[English](README.md) · [Kierunki rozwoju i przykładowe eksperymenty (EN)](ROADMAP.md)
 
 Symulator wyboru programisty i niezależnego recenzenta do artykułu „Zielone testy, złe rozwiązanie”. Działa offline na fikcyjnych danych. Wystarczy Python 3.10 lub nowszy z biblioteką standardową.
 
