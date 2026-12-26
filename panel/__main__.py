@@ -10,14 +10,17 @@ import contextlib
 import errno
 import os
 import sqlite3
+import tempfile
 import threading
+import time
 from pathlib import Path
 
-from panel import budgets, config, recorder, server
+from panel import budgets, config, demo, recorder, server
 
 
 def parser():
     result = argparse.ArgumentParser(prog="python3 -m panel", description=__doc__)
+    result.add_argument("--demo", action="store_true", help="look around with invented data")
     commands = result.add_subparsers(dest="command", metavar="command")
     setup = commands.add_parser("setup", help="answer a few questions, or change earlier answers")
     setup.add_argument("--yes", action="store_true", help="accept all defaults")
@@ -83,8 +86,21 @@ def run(panel, port, write, record=True):
     return 0
 
 
+def run_demo(write):
+    """The panel with invented data in a folder that is deleted at the end. Its clock stands still."""
+    now = time.time()
+    with tempfile.TemporaryDirectory(prefix="ai-router-panel-") as folder:
+        paths, configuration = demo.demo(Path(folder), now)
+        write("All figures are invented. Your logs are not read.")
+        return run(server.Panel(paths, configuration, demo=True, clock=lambda: now), 0, write, record=False)
+
+
 def main(arguments=None, paths=None, read=input, write=print):
     options = parser().parse_args(arguments)
+    if options.demo:
+        if options.command:
+            parser().error("--demo goes without a command")
+        return run_demo(write)
     paths = paths or config.Paths(Path.home(), os.environ)
     try:
         if options.command == "setup":
