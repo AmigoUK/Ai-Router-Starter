@@ -125,7 +125,7 @@ Both need Python 3.10 or later. Give the full path if `python3` is an older one.
 
 - It reads the session logs in `~/.claude/projects` and `~/.codex/sessions`, or below `CLAUDE_CONFIG_DIR` and `CODEX_HOME`. It keeps only times, folder names, session IDs, counts and limit percentages. Prompts, replies, commands and file contents are never stored.
 - Its database, a daily copy and the key are in `~/.local/state/ai-router-panel`. The configuration is `~/.config/ai-router-panel/config.json`. Delete both folders to remove everything.
-- The panel makes no network requests. Codex writes its limits into its own logs, so that reading is as old as your last Codex session. For Claude, the panel starts your installed `claude`, which asks Anthropic for your limits without running a model. This happens every 10 minutes at most. Set `"claude_limits": false` in the configuration to switch it off.
+- The panel makes no network requests. Codex writes its limits into its own logs, so that reading is as old as your last Codex session on this computer. It misses use elsewhere and a limit that was renewed early. The panel shows its time once it is over 40 minutes old, and `budgets` tells you its age. For Claude, the panel starts your installed `claude`, which asks Anthropic for your limits without running a model. This happens every 10 minutes at most. Set `"claude_limits": false` in the configuration to switch it off.
 - The request to `claude` is not officially documented. If it stops working after an update, the panel shows the age of the last reading or “no current reading”.
 
 ### Give the router your real limits

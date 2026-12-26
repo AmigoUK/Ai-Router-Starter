@@ -26,7 +26,8 @@ def _age(seconds):
 
 def _week(agent, readings, now):
     """(left, elapsed, age) of the weekly window now. The week of an unused limit has not begun. A Codex reading of any
-    age holds until its reset, since other use would have left a newer one; Claude has to be asked."""
+    age is used until its reset, since later use on this computer would have left a newer one, and its age is told.
+    Claude can be asked, so its reading has to be current."""
     newest = max((read_at for *_, read_at in readings), default=0)
     for minutes, left, reset, read_at in readings:
         if minutes != limits.WEEK or (agent == "codex" and read_at < newest):
