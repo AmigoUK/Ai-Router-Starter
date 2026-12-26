@@ -49,21 +49,25 @@ def build(found, month, projects=None):
             "left_out": found["unassigned"]["work"] if projects is None else 0}
 
 
-def keep(connection, result, month, projects, now):
+def keep(connection, result, month, projects, now, names):
+    """names: {folder: shown name}. The folders of chosen projects are kept, since names can change."""
+    if projects is not None:
+        projects = sorted(folder for folder, name in names.items() if name in projects)
     with connection:
         connection.execute(TABLE)
         connection.execute("INSERT INTO exports(at, month, projects, hours, csv) VALUES(?,?,?,?,?)",
-                           (now, month, json.dumps(projects and sorted(projects)), result["hours"], result["csv"]))
+                           (now, month, json.dumps(projects), result["hours"], result["csv"]))
 
 
-def changed(connection, found, month):
+def changed(connection, found, month, names):
     """Both sums when a month no longer has the figures of its last export; each choice of projects has its own."""
     if not connection.execute("SELECT 1 FROM sqlite_master WHERE name='exports'").fetchone():
         return None
     for _, at, projects, exported, text in connection.execute(
             "SELECT max(id), at, projects, hours, csv FROM exports WHERE month=? GROUP BY projects ORDER BY id DESC",
             (month,)):
-        chosen = json.loads(projects)
+        folders = json.loads(projects)
+        chosen = None if folders is None else {names.get(folder) for folder in folders}
         present, current = _file({row["project"]: row["days"] for row in found["projects"]
                                   if chosen is None or row["project"] in chosen})
         if present != text:

@@ -69,14 +69,19 @@ def _is_name(value):
     return isinstance(value, str) and value == value.strip() and 0 < len(value) <= 80 and value.isprintable()
 
 
+def _is_project_name(value):
+    """A name never looks like a folder: a project without a name of its own can be shown as its folder."""
+    return _is_name(value) and not value.startswith("/")
+
+
 CHECKS = {
     "title": (_is_name, "a text of 1 to 80 characters"),
     "timezone": (is_timezone, "a time zone such as Europe/London"),
     "port": (is_port, "a number between 1024 and 65535"),
     "claude_limits": (lambda value: type(value) is bool, "true or false"),
     "projects": (lambda value: isinstance(value, dict) and all(
-        folder.startswith("/") and _is_name(name) for folder, name in value.items()),
-        "pairs of a folder and a name of 1 to 80 characters"),
+        folder.startswith("/") and _is_project_name(name) for folder, name in value.items()),
+        "pairs of a folder and a name of 1 to 80 characters that does not begin with /"),
 }
 
 
@@ -126,21 +131,11 @@ def save(path, data):
 def refresh(paths, configuration, now=None, claude=True, seconds=45):
     """Record what the logs gained, with the newest limits of Codex; then ask claude, if it is allowed and due."""
     now = time.time() if now is None else now
-    newest = (0, [])
-
-    def on_entry(agent, entry, at):
-        nonlocal newest
-        if agent == "codex" and at >= newest[0]:
-            readings = limits.codex_reading(entry)
-            if readings:
-                newest = at, readings
-
     sources = paths.sources
-    result = recorder.record(paths.state, sources, paths.home, now, on_entry, seconds)
+    result = recorder.record(paths.state, sources, paths.home, now, limits.CodexWatcher(), seconds)
+    if not claude or not configuration["claude_limits"] or not any(s.agent == "claude" for s in sources):
+        return result
     with contextlib.closing(recorder.connect(paths.database)) as connection:
-        limits.store(connection, "codex", newest[1], newest[0])
-        if not claude or not configuration["claude_limits"] or not any(s.agent == "claude" for s in sources):
-            return result
         row = connection.execute("SELECT value FROM meta WHERE key='claude_asked'").fetchone()
         if row and 0 <= now - row[0] < ASK_AGAIN:
             return result
@@ -176,8 +171,8 @@ def _ask_projects(folders, chosen, read, write):
         number, equals, name = answer.partition("=")
         name = name.strip()
         if not equals or not number.strip().isdecimal() or not 1 <= int(number) <= len(folders) or (
-                name and not _is_name(name)):
-            write(f"Please enter a number from 1 to {len(folders)}, = and a name of at most 80 characters.")
+                name and not _is_project_name(name)):
+            write(f"Please enter a number from 1 to {len(folders)}, = and a name of at most 80 characters that does not begin with /.")
             continue
         folder = folders[int(number) - 1]
         chosen.pop(folder, None)

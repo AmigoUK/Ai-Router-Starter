@@ -98,13 +98,33 @@ def ask_claude(environment, run=subprocess.run):
     return claude_answer(done.stdout) if done.returncode == 0 else (NO_READING, [])
 
 
+def put(connection, agent, readings, at):
+    """Keep the newest reading of each window, inside the transaction of the caller."""
+    connection.executemany(
+        "INSERT INTO readings VALUES(?,?,?,?,?) ON CONFLICT(agent, minutes) DO UPDATE SET left=excluded.left, "
+        "reset=excluded.reset, read_at=excluded.read_at WHERE excluded.read_at >= readings.read_at",
+        [(agent, minutes, left, reset, at) for minutes, left, reset in readings])
+
+
 def store(connection, agent, readings, at):
-    """Keep the newest reading of each window."""
     with connection:
-        connection.executemany(
-            "INSERT INTO readings VALUES(?,?,?,?,?) ON CONFLICT(agent, minutes) DO UPDATE SET left=excluded.left, "
-            "reset=excluded.reset, read_at=excluded.read_at WHERE excluded.read_at >= readings.read_at",
-            [(agent, minutes, left, reset, at) for minutes, left, reset in readings])
+        put(connection, agent, readings, at)
+
+
+class CodexWatcher:
+    """Finds the newest limits of Codex while the recorder reads its logs."""
+
+    def __init__(self):
+        self.at, self.readings = 0, []
+
+    def entry(self, agent, entry, at):
+        if agent == "codex" and at >= self.at:
+            readings = codex_reading(entry)
+            if readings:
+                self.at, self.readings = at, readings
+
+    def save(self, connection):
+        put(connection, "codex", self.readings, self.at)
 
 
 def claude_state(connection, value=None):

@@ -6,6 +6,7 @@ message of the user is never part of one. Only times, folder names, ids and coun
 import contextlib
 import datetime
 import fcntl
+import hashlib
 import json
 import os
 import sqlite3
@@ -20,6 +21,7 @@ Source = namedtuple("Source", "agent root")  # agent: "claude" or "codex"
 
 GAP = 300
 EARLIEST = 1704067200  # 1 January 2024 UTC: an earlier time in a log is wrong
+WAIT = 3600  # events up to this far ahead are read later: the clock may have been set back
 LATE = 900
 LINE = 20_000_000  # a longer line is skipped
 SHARE = 200_000_000  # bytes read of one log in one run, so that no log holds up the others
@@ -30,6 +32,7 @@ TABLES = """
 CREATE TABLE IF NOT EXISTS periods(agent TEXT, log TEXT, start REAL, end REAL, PRIMARY KEY(agent, log, start));
 CREATE TABLE IF NOT EXISTS logs(agent TEXT, log TEXT, session TEXT, folder TEXT, project TEXT, main INTEGER,
     born REAL, inode INTEGER, offset INTEGER, skipping INTEGER, start REAL, last REAL, seen REAL,
+    mtime INTEGER, mark TEXT,
     PRIMARY KEY(agent, log));
 CREATE TABLE IF NOT EXISTS readings(agent TEXT, minutes INTEGER, left REAL, reset REAL, read_at REAL,
     PRIMARY KEY(agent, minutes));
@@ -144,6 +147,12 @@ def _parse(line):
     return entry if isinstance(entry, dict) else None
 
 
+def _mark(descriptor, position):
+    """A checksum of the last bytes that were read, which tells whether a log was rewritten in place."""
+    length = min(1024, position)
+    return hashlib.sha256(os.pread(descriptor, length, position - length)).hexdigest()[:16]
+
+
 def _rename(connection, agent, old, new):
     connection.execute(
         "INSERT INTO periods SELECT agent, ?, start, end FROM periods WHERE agent=? AND log=? "
@@ -152,27 +161,32 @@ def _rename(connection, agent, old, new):
     connection.execute("UPDATE OR REPLACE logs SET log=? WHERE agent=? AND log=?", (new, agent, old))
 
 
-def _read(connection, agent, log, descriptor, now, until, on_entry):
+def _read(connection, agent, log, descriptor, now, until, watcher):
     """Add what one log gained. Returns (events, whether its end was reached, whether there was anything to read)."""
     info = os.fstat(descriptor)
     row = connection.execute(
-        "SELECT session, folder, project, born, inode, offset, skipping, start, last FROM logs "
+        "SELECT session, folder, project, born, inode, offset, skipping, start, last, mtime, mark FROM logs "
         "WHERE agent=? AND log=?", (agent, log)).fetchone()
-    session, folder, project, born, inode, position, skipping, start, last = (
-        row or ("", "", None, 0, None, 0, 0, None, None))
+    session, folder, project, born, inode, position, skipping, start, last, mtime, mark = (
+        row or ("", "", None, 0, None, 0, 0, None, None, None, None))
     before = None
-    if row and (inode != info.st_ino or position > info.st_size):  # a new or shortened file is read from its start
-        before, session, folder, project, born, position, skipping, start = session, "", "", None, 0, 0, 0, None
-    elif row and position == info.st_size:
+    if row and inode == info.st_ino and position == info.st_size and mtime == info.st_mtime_ns:
         return 0, True, False
+    if row and (inode != info.st_ino or position > info.st_size or mark != _mark(descriptor, position)):
+        # A new, shortened or rewritten file is read from its start.
+        before, session, folder, project, born, position, skipping, start = session, "", "", None, 0, 0, 0, None
     period = None if start is None else (start, last)
     parse_event = codex_event if agent == "codex" else claude_event
     end, events, done, touched = position, 0, True, {}
     with open(descriptor, "rb", closefd=False) as file:
-        for end, line, skipping in _lines(file, position, bool(skipping)):
+        for reached, line, piece in _lines(file, position, bool(skipping)):
+            entry = _parse(line)
+            event = parse_event(entry)
+            if event and now + 60 < event[0] <= now + WAIT:
+                break
+            end, skipping = reached, piece
             if time.monotonic() > until or end - position > SHARE:
                 done = end == info.st_size
-            entry = _parse(line)
             if entry is not None:
                 if agent == "codex":
                     payload = entry.get("payload")
@@ -182,29 +196,34 @@ def _read(connection, agent, log, descriptor, now, until, on_entry):
                 else:
                     session = session or _text(entry.get("sessionId"))
                     folder = folder or _text(entry.get("cwd"))
-                event = parse_event(entry)
                 if event and usable(event[0], born, now):
                     events += 1
                     period = advance(period, *event)
                     touched[period[0]] = period[1]
-                if on_entry:
+                if watcher:
                     at = moment(entry.get("timestamp"))
                     if at is not None and usable(at, born, now):
-                        on_entry(agent, entry, at)
+                        watcher.entry(agent, entry, at)
             if not done:
                 break
     with connection:
         if before and before != session:  # another session took the name: the old one keeps its hours
             _rename(connection, agent, log, f"{log}#{before}")
             _rename(connection, agent, f"{log}#{session}", log)  # and gets the name back when it returns
+        if before is not None:  # the folder may be gone by now: a session keeps the project it had
+            known = connection.execute("SELECT project FROM logs WHERE agent=? AND log=? AND session=?",
+                                       (agent, log, session)).fetchone()
+            project = known[0] if known else None
         connection.executemany(
             "INSERT INTO periods VALUES(?,?,?,?) "
             "ON CONFLICT(agent, log, start) DO UPDATE SET end=max(end, excluded.end)",
             [(agent, log, a, b) for a, b in touched.items()])
         connection.execute(
-            "INSERT OR REPLACE INTO logs VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT OR REPLACE INTO logs VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (agent, log, session, folder, project, int("/subagents/" not in f"/{log}"), born, info.st_ino, end,
-             int(skipping), *(period or (None, None)), now))
+             int(skipping), *(period or (None, None)), now, info.st_mtime_ns, _mark(descriptor, end)))
+        if watcher:
+            watcher.save(connection)
     return events, done, True
 
 
@@ -253,9 +272,10 @@ def _find_projects(connection, home, complete):
                                [(_text(project), folder) for folder, project in found.items()])
 
 
-def collect(connection, sources, home, now=None, seconds=45, on_entry=None):
+def collect(connection, sources, home, now=None, seconds=45, watcher=None):
     """Record what all logs gained since the last run. Each log is a short transaction of its own; one that cannot
-    be read is counted and left for the next run. The log read longest ago comes first."""
+    be read is counted and left for the next run. The log read longest ago comes first. A watcher sees every entry
+    with entry(agent, entry, at) and stores what it found with save(connection) in the transaction of the log."""
     now = time.time() if now is None else now
     until = time.monotonic() + seconds
     failed, events, good, read, complete = 0, 0, 0, 0, True
@@ -283,7 +303,7 @@ def collect(connection, sources, home, now=None, seconds=45, on_entry=None):
             try:
                 if not stat.S_ISREG(os.fstat(descriptor).st_mode):
                     continue
-                count, done, any_new = _read(connection, source.agent, log, descriptor, now, until, on_entry)
+                count, done, any_new = _read(connection, source.agent, log, descriptor, now, until, watcher)
             finally:
                 os.close(descriptor)
         except (OSError, ValueError, OverflowError, sqlite3.Error):
@@ -319,7 +339,7 @@ def backup(connection, folder, now, keep=30):
         old.unlink()
 
 
-def record(state, sources, home, now=None, on_entry=None, seconds=45):
+def record(state, sources, home, now=None, watcher=None, seconds=45):
     """One recording into state/panel.db with its daily copy; None when another one is running."""
     now = time.time() if now is None else now
     state = Path(state)
@@ -331,7 +351,7 @@ def record(state, sources, home, now=None, on_entry=None, seconds=45):
         except BlockingIOError:
             return None
         with contextlib.closing(connect(state / "panel.db")) as connection:
-            result = collect(connection, sources, home, now, seconds, on_entry)
+            result = collect(connection, sources, home, now, seconds, watcher)
             backup(connection, state / "copies", now)
         return result
     finally:

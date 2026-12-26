@@ -4,6 +4,8 @@ import os
 from collections import Counter
 from pathlib import Path
 
+MARKER = 10_000  # bytes; a .git file holds one line with a path
+
 
 def _repository(holder):
     """The project of a folder that holds .git: a worktree counts as its main repository."""
@@ -11,7 +13,9 @@ def _repository(holder):
     if not marker.is_file():
         return holder
     try:
-        text = marker.read_text(encoding="utf-8").strip()
+        with open(marker, "rb") as file:
+            text = file.read(MARKER + 1)
+        text = text.decode().strip() if len(text) <= MARKER else ""
     except (OSError, ValueError):
         return holder
     if not text.startswith("gitdir:"):

@@ -5,7 +5,8 @@ const STATES = {'used up': ['✕', 'red'], 'too fast': ['▲', 'amber'], 'nearly
 
 function limitState(row) {
   const [icon, tone, text] = row.status === 'ok' && row.pace == null ? ['○', 'dim', 'too early to judge'] : STATES[row.status] || ['?', 'dim'];
-  const words = row.status === 'old reading' ? 'read ' + when(row.read_at) : row.runs_out ? 'runs out ' + when(row.runs_out) : text || row.status;
+  const old = row.status === 'used up' && now() - row.read_at > 2400;
+  const words = old ? 'used up, read ' + when(row.read_at) : row.status === 'old reading' ? 'read ' + when(row.read_at) : row.runs_out ? 'runs out ' + when(row.runs_out) : text || row.status;
   return '<span class="state ' + tone + '"><span aria-hidden="true">' + icon + '</span> ' + esc(words) + '</span>';
 }
 function limitRow(row) {

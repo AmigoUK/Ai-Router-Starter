@@ -124,6 +124,25 @@ class Command(Home):
         self.assertEqual(self.budgets(), 1)
         self.assertIn("switched off", self.said[-1])
 
+    def test_limits_that_no_longer_exist_are_not_used(self):
+        self.store()
+        self.assertEqual(self.budgets(), 0)
+        db = recorder.connect(self.paths.database)
+        limits.claude_state(db, limits.NOT_REPORTED)
+        db.close()
+        self.out.unlink()
+        self.assertEqual(self.budgets(), 1)
+        self.assertIn("not reported", self.said[-1])
+        self.assertFalse(self.out.exists())
+
+    def test_all_logs_have_to_be_read(self):
+        self.store()
+        for result in (None, {"events": 1, "complete": False, "failed": 0}):
+            with mock.patch("panel.recorder.record", return_value=result):
+                self.assertEqual(self.budgets(), 1)
+            self.assertIn("again", self.said[-1])
+            self.assertFalse(self.out.exists())
+
     def test_the_input_is_never_overwritten(self):
         self.store()
         before = self.scenario.read_text()

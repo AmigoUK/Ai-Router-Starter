@@ -65,6 +65,7 @@ class Configuration(Home):
         cases = [("port", 0), ("port", 70000), ("port", "8765"), ("port", True), ("title", ""), ("title", 5),
                  ("timezone", "Europe/Nowhere"), ("timezone", "Europe"), ("timezone", "../x"), ("timezone", ""),
                  ("claude_limits", "yes"), ("projects", []), ("projects", {"/w/a": ""}), ("projects", {"a": "x"}),
+                 ("projects", {"/w/a": "/w/b"}),
                  ("colour", "red")]
         for field, value in cases:
             text = json.dumps({**good, field: value})
@@ -127,7 +128,7 @@ class Setup(Home):
 
     def test_wrong_answers_are_asked_again(self):
         self.add_logs("website")
-        answers = ["", "Mars", "UTC", "70000", "x", "9000", "maybe", "y", "9=x", "x", "0=y", ""]
+        answers = ["", "Mars", "UTC", "70000", "x", "9000", "maybe", "y", "9=x", "x", "0=y", "1=/w/x", ""]
         self.assertEqual(self.run_panel("setup", answers=answers), 0)
         self.assertEqual((self.configuration()["port"], self.configuration()["projects"]), (9000, {}))
 
@@ -220,6 +221,9 @@ class Refresh(Home):
             codex_start(NOW - 900), codex(NOW - 800, rate_limits=window(10)), codex(NOW - 700, rate_limits=window(20)),
             codex(NOW - 600, rate_limits=None), codex(NOW - 500)])
         write(self.home / ".codex/sessions/b.jsonl", [codex_start(NOW - 950, "b"), codex(NOW - 750, rate_limits=window(15))])
+        with mock.patch("panel.recorder._find_projects", side_effect=KeyboardInterrupt), \
+                self.assertRaises(KeyboardInterrupt):  # interrupted after the logs were read
+            self.ask(NOW)
         self.ask(NOW)
         self.assertEqual(self.latest(), {"codex": [(limits.WEEK, 80, 0, NOW - 700)]})
 

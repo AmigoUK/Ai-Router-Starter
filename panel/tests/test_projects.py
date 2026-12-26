@@ -45,6 +45,11 @@ class ProjectFolder(unittest.TestCase):
         (module / ".git").write_bytes(b"\xff\xfe\x00")
         self.assertEqual(self.find(module), str(module))
 
+    def test_huge_git_file_is_not_read_whole(self):
+        folder = self.make("odd")
+        (folder / ".git").write_text("gitdir: /srv/shop/.git/worktrees/" + "x" * 100_000)
+        self.assertEqual(self.find(folder), str(folder))
+
     def test_folder_without_git(self):
         self.assertEqual(self.find(self.make("notes/a")), str(self.home / "notes/a"))
 

@@ -45,21 +45,28 @@ class Export(unittest.TestCase):
             self.assertEqual(rows[1][1], "'" + name)
 
     def test_later_changes(self):
-        self.assertIsNone(changed(self.db, self.found, "2026-12"))
-        keep(self.db, build(self.found, "2026-12"), "2026-12", None, 100)
-        self.assertIsNone(changed(self.db, self.found, "2026-12"))
-        self.assertIsNone(changed(self.db, self.found, "2026-11"))
+        self.assertIsNone(changed(self.db, self.found, "2026-12", {}))
+        keep(self.db, build(self.found, "2026-12"), "2026-12", None, 100, {})
+        self.assertIsNone(changed(self.db, self.found, "2026-12", {}))
+        self.assertIsNone(changed(self.db, self.found, "2026-11", {}))
         more = found(website={DAY: 2.25, "2026-12-02": .33}, api={DAY: .1})
-        self.assertEqual(changed(self.db, more, "2026-12"), {"exported": 1.68, "current": 2.68, "at": 100})
+        self.assertEqual(changed(self.db, more, "2026-12", {}), {"exported": 1.68, "current": 2.68, "at": 100})
         renamed = found(shop={DAY: 1.25, "2026-12-02": .33}, api={DAY: .1})
-        self.assertEqual(changed(self.db, renamed, "2026-12"), {"exported": 1.68, "current": 1.68, "at": 100})
-        keep(self.db, build(more, "2026-12"), "2026-12", None, 200)
-        self.assertIsNone(changed(self.db, more, "2026-12"))
+        self.assertEqual(changed(self.db, renamed, "2026-12", {}), {"exported": 1.68, "current": 1.68, "at": 100})
+        keep(self.db, build(more, "2026-12"), "2026-12", None, 200, {})
+        self.assertIsNone(changed(self.db, more, "2026-12", {}))
 
     def test_each_choice_has_its_own_last_export(self):
-        keep(self.db, build(self.found, "2026-12", ["api"]), "2026-12", ["api"], 100)
-        self.assertIsNone(changed(self.db, found(website={DAY: 9}, api={DAY: .1}), "2026-12"))
-        self.assertEqual(changed(self.db, found(api={DAY: .2}), "2026-12")["current"], .2)
+        names = {"/w/api": "api", "/w/website": "website"}
+        keep(self.db, build(self.found, "2026-12", ["api"]), "2026-12", ["api"], 100, names)
+        self.assertIsNone(changed(self.db, found(website={DAY: 9}, api={DAY: .1}), "2026-12", names))
+        self.assertEqual(changed(self.db, found(api={DAY: .2}), "2026-12", names)["current"], .2)
+
+    def test_chosen_project_is_found_under_its_new_name(self):
+        keep(self.db, build(self.found, "2026-12", ["api"]), "2026-12", ["api"], 100, {"/w/api": "api"})
+        renamed = found(service={DAY: .1}, api={DAY: 5})  # another project has the old name now
+        self.assertEqual(changed(self.db, renamed, "2026-12", {"/w/api": "service", "/w/x": "api"}),
+                         {"exported": .1, "current": .1, "at": 100})
 
 
 if __name__ == "__main__":

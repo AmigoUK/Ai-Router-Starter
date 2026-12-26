@@ -232,6 +232,42 @@ class Logs(unittest.TestCase):
         self.collect()
         self.assertEqual(self.projects(), {"p/a.jsonl": str(repo)})
 
+    def test_project_is_kept_when_the_log_is_replaced(self):
+        repo, tree, log = self.home / "website", self.home / "trees/fix", self.logs / "p/a.jsonl"
+        (repo / ".git").mkdir(parents=True)
+        tree.mkdir(parents=True)
+        (tree / ".git").write_text(f"gitdir: {repo}/.git/worktrees/fix")
+        write(log, [claude(BASE, session="one", folder=str(tree))])
+        self.collect()
+        (tree / ".git").unlink()
+        tree.rmdir()
+        write(log, [claude(BASE, session="two", folder="/w/api")], "w")
+        self.collect()
+        log.unlink()
+        for _ in range(2):  # the first session returns, then its log is rewritten
+            write(log, [claude(BASE, session="one", folder=str(tree))], "w")
+            self.collect()
+            self.assertEqual(self.projects()["p/a.jsonl"], str(repo))
+
+    def test_rewritten_log_that_is_not_shorter(self):
+        log = self.logs / "p/a.jsonl"
+        write(log, [claude(BASE)])
+        self.collect()
+        for number, lines in enumerate(([1000], [2000, 2100, 2200]), 1):  # the same length, then longer
+            with open(log, "r+", encoding="utf-8") as file:
+                file.truncate(0)
+                file.write("".join(claude(BASE + at) + "\n" for at in lines))
+            os.utime(log, (NOW, NOW + number))
+            self.collect()
+        self.assertEqual(self.periods(), [(BASE, BASE), (BASE + 1000, BASE + 1000), (BASE + 2000, BASE + 2200)])
+
+    def test_clock_set_back(self):
+        write(self.logs / "p/a.jsonl", [claude(NOW + 120), claude(NOW + 130)])
+        self.assertTrue(self.collect()["complete"])
+        self.assertEqual(self.periods(), [])
+        self.collect(NOW + 120)
+        self.assertEqual(self.periods(), [(NOW + 120, NOW + 130)])
+
     def test_folder_that_is_gone_waits_for_all_logs(self):
         notes = self.home / "notes"
         notes.mkdir(parents=True)
@@ -245,7 +281,9 @@ class Logs(unittest.TestCase):
         seen = []
         write(self.root / "codex/a.jsonl", [codex_start(BASE), codex(BASE + 1, rate_limits={"x": 1})])
         write(self.logs / "p/a.jsonl", [claude(BASE + 2), claude(NOW + 9999)])
-        self.collect(on_entry=lambda agent, entry, at: seen.append((agent, entry["type"], at)))
+        watcher = mock.Mock(entry=lambda agent, entry, at: seen.append((agent, entry["type"], at)))
+        self.collect(watcher=watcher)
+        self.assertEqual(watcher.save.call_count, 2)
         self.assertEqual(sorted(seen), [("claude", "assistant", BASE + 2), ("codex", "event_msg", BASE + 1),
                                         ("codex", "session_meta", BASE)])
 

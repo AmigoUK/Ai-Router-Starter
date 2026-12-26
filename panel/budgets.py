@@ -73,11 +73,16 @@ def write_budgets(paths, configuration, source, target, now=None):
         scenario, _ = routing.load_config(source)
     except (OSError, ValueError, RecursionError) as error:
         raise config.ConfigError(f"{source}: {error}") from None
-    config.refresh(paths, configuration, now, claude="claude" in scenario["providers"])
+    result = config.refresh(paths, configuration, now, claude="claude" in scenario["providers"])
+    if "codex" in scenario["providers"] and not (result and result["complete"]):
+        # An unread log can hold a newer reading.
+        raise BudgetError("Not all logs have been read yet. Nothing was written. Try again in a minute.")
     with contextlib.closing(recorder.connect(paths.database)) as connection:
         readings, state = limits.latest(connection), limits.claude_state(connection)
     if not configuration["claude_limits"]:
         state = limits.SWITCHED_OFF
+    if state == limits.NOT_REPORTED:
+        readings.pop("claude", None)  # a reading from before is no longer true
     try:
         filled, notes = fill(scenario, readings, now)
     except BudgetError as error:

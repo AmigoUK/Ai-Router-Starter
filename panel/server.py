@@ -47,7 +47,7 @@ class Panel:
         self.timezone = ZoneInfo(configuration["timezone"])
         self.key = _key(paths.key)
         self.lock = threading.Lock()
-        self.shown = OrderedDict()  # revision: (month, report) of the time pages that were shown
+        self.shown = OrderedDict()  # revision: (month, report, names) of the time pages that were shown
         self.totals = (None, None)  # when they were worked out, hours of all time
 
     def page(self, nonce):
@@ -139,8 +139,9 @@ class Panel:
         found = hours.report(connection, *hours.month_bounds(month, self.timezone), self.timezone, self.configuration["projects"])
         text = json.dumps([month, found["projects"], found["unassigned"]], sort_keys=True)
         revision = hashlib.sha256(text.encode()).hexdigest()[:20]
+        names = hours.names(connection, self.configuration["projects"])
         with self.lock:
-            self.shown[revision] = month, found
+            self.shown[revision] = month, found, names
             self.shown.move_to_end(revision)
             while len(self.shown) > 60:
                 self.shown.popitem(last=False)
@@ -150,18 +151,18 @@ class Panel:
         return {"month": month, "months": months, "open": month == last, "first": found["first"],
                 "projects": found["projects"], "unassigned": found["unassigned"],
                 "totals": {key: round(sum(row[key] for row in found["projects"]), 2) for key in ("work", "session")},
-                "changed": export.changed(connection, found, month), "revision": revision}
+                "changed": export.changed(connection, found, month, names), "revision": revision}
 
     def export(self, request):
         """The file with exactly the hours that were shown, kept in the database."""
         with self.lock:
-            month, found = self.shown.get(str(request.get("revision")), (None, None))
+            month, found, names = self.shown.get(str(request.get("revision")), (None, None, None))
         if month is None or month != request.get("month"):
             raise ValueError("These hours are no longer current. Open the export again.")
         projects = request.get("projects")
         result = export.build(found, month, projects)
         with contextlib.closing(recorder.connect(self.paths.database)) as connection:
-            export.keep(connection, result, month, projects, self.clock())
+            export.keep(connection, result, month, projects, self.clock(), names)
         return {key: result[key] for key in ("name", "csv", "hours")}
 
 
