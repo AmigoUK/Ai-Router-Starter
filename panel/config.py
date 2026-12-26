@@ -106,13 +106,17 @@ def load(path):
     return {**defaults(Paths(Path.home(), os.environ)), **data}
 
 
+def as_json(data):
+    return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+
+
 def save(path, data):
     path = Path(path)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     descriptor, part = tempfile.mkstemp(dir=path.parent, prefix=".config-")
     try:
         with open(descriptor, "w", encoding="utf-8") as file:
-            file.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+            file.write(as_json(data))
         os.replace(part, path)
     except BaseException:
         os.unlink(part)

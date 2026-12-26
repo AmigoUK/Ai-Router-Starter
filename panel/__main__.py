@@ -11,7 +11,7 @@ import os
 import sqlite3
 from pathlib import Path
 
-from panel import config, recorder
+from panel import budgets, config, recorder
 
 
 def parser():
@@ -20,6 +20,9 @@ def parser():
     setup = commands.add_parser("setup", help="answer a few questions, or change earlier answers")
     setup.add_argument("--yes", action="store_true", help="accept all defaults")
     commands.add_parser("record", help="record once and end, for cron or launchd")
+    real = commands.add_parser("budgets", help="write a scenario for routing.py with your real limits")
+    real.add_argument("--config", required=True, help="the scenario to start from, such as example.json")
+    real.add_argument("--out", required=True, help="the file to write")
     return result
 
 
@@ -41,8 +44,12 @@ def set_up(paths, accept, read, write):
     return 0
 
 
+def configuration_or_defaults(paths):
+    return config.load(paths.config) if paths.config.exists() else config.defaults(paths)
+
+
 def record(paths, write):
-    configuration = config.load(paths.config) if paths.config.exists() else config.defaults(paths)
+    configuration = configuration_or_defaults(paths)
     result = config.refresh(paths, configuration)
     if result is None:
         write("Another recording is running")
@@ -61,6 +68,11 @@ def main(arguments=None, paths=None, read=input, write=print):
             return set_up(paths, options.yes, read, write)
         if options.command == "record":
             return record(paths, write)
+        if options.command == "budgets":
+            for note in budgets.write_budgets(paths, configuration_or_defaults(paths), options.config, options.out):
+                print(note, file=sys.stderr)
+            write(f"Written to {options.out}")
+            return 0
         if not paths.config.exists():
             write("Run python3 -m panel setup first, or python3 -m panel --demo to look around.")
             return 2
@@ -69,6 +81,9 @@ def main(arguments=None, paths=None, read=input, write=print):
     except config.ConfigError as error:
         write(str(error))
         return 2
+    except budgets.BudgetError as error:
+        write(str(error))
+        return 1
     except (KeyboardInterrupt, EOFError):
         write("\nStopped. The configuration was not changed.")
         return 1
