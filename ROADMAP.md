@@ -1,12 +1,16 @@
 # Where could AI Router Starter go next?
 
-[Version 1.1.0](https://github.com/AmigoUK/Ai-Router-Starter/releases/tag/v1.1.0) runs offline. You can already rank providers, block a candidate, exclude authors from review and check a delivery plan. The 16 tests show which guarantees the examples actually provide.
+You can already rank providers, block a candidate, exclude authors from review and check a delivery plan. Since v1.2.0 a [panel](README.md#see-your-own-hours-and-limits) shows your own project hours and limits. The tests show which guarantees the code actually provides.
 
 ## 1. Shipped in v1.1.0 — try your own team
 
 Edit [example.json](example.json) to compare two teams or budgets. Run `python3 -B routing.py --config example.json`. Try a quota of 110% to see the validation error.
 
 The remaining ideas are proposals. Each includes an experiment you can try on a fork.
+
+## Shipped in v1.2.0 — see your own hours and limits
+
+`python3 -m panel --demo` shows the panel with invented data. `python3 -m panel budgets` gives the router your real limits. Candidates for the next steps are jobs in progress, retries and how often each model’s work is accepted the first time. All three need a work queue first.
 
 ## 2. See the trade-offs behind a decision
 

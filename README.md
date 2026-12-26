@@ -1,10 +1,10 @@
 # AI Router Starter
 
-[Po polsku](README.pl.md) · [Download v1.1.0](https://github.com/AmigoUK/Ai-Router-Starter/archive/refs/tags/v1.1.0.zip) · [Roadmap and suggested experiments](ROADMAP.md)
+[Po polsku](README.pl.md) · [Download v1.2.0](https://github.com/AmigoUK/Ai-Router-Starter/archive/refs/tags/v1.2.0.zip) · [Roadmap and suggested experiments](ROADMAP.md)
 
 Why would a router give a coding task to GLM with **41 points** when Gemini scored **83**? Run this small Python simulation to see how a weekly quota policy changes the order of candidates. Then try choosing an independent reviewer when the preferred provider is unavailable.
 
-The examples run offline with synthetic data. All you need is Python 3.10 or later. They use the standard library and make no calls to AI providers.
+The examples run offline with synthetic data and make no calls to AI providers. A small [panel](#see-your-own-hours-and-limits) shows your own project hours and limits, and can hand those limits to the router. All you need is Python 3.10 or later with its standard library.
 
 ## Run the example
 
@@ -15,7 +15,7 @@ python3 -B -m unittest -v
 python3 -B routing.py
 ```
 
-The first command runs 16 tests. The second prints the decisions made by the router.
+The first command runs the tests of the examples and the panel. The second prints the decisions made by the router.
 
 ```text
 code [('zai', 41.0, 'selected')]
@@ -77,11 +77,71 @@ assert not accepts(orders, [("A", (480, 540), 558)])  # 18 minutes late
 
 Keep the original orders separate from the proposed plan. The validator checks that each order appears exactly once, its time window is unchanged and its stated arrival falls within that window. To determine whether the driver can actually arrive on time, you would also need journey and service times.
 
+## See your own hours and limits
+
+`panel/` is a small dashboard for people who work with Claude Code and Codex. It shows how long agents worked on each project, what is left of your limits and whether that lasts until the reset. It runs on Linux and macOS, on your own computer only.
+
+![The panel with invented data: limits, work in progress and hours per project](docs/panel.png)
+
+Look around with invented data first. Then answer a few questions and start it with your own.
+
+```sh
+python3 -m panel --demo
+python3 -m panel setup
+python3 -m panel
+```
+
+Run all commands from the folder that contains `routing.py`. The panel prints an address with a random key. Open it in a browser on the same computer. Ctrl+C ends it.
+
+**Setup** finds your agents and projects and asks for a title, time zone and port. A project is a git repository, and its worktrees count towards it. A folder without git is a project of its own. You can rename projects or give several the same name to merge them. Run setup again at any time. New names also apply to past months.
+
+**Working time** is the time with at least one agent at work. Waiting for your next message is left out, and parallel work counts once. The Time page exports a month as CSV with one row per day and project. If the figures of an exported month change later, the page tells you. Check them before you bill from them.
+
+### Keep recording
+
+The panel records when it starts and every five minutes while it runs. Claude Code deletes its session logs after 30 days by default, so hours are lost if nothing records for longer than that. To record without the panel open, add a line like this with `crontab -e`:
+
+```text
+*/15 * * * * cd /path/to/Ai-Router-Starter && python3 -m panel record
+```
+
+On macOS you can use launchd instead. Save this as `~/Library/LaunchAgents/ai-router-panel.plist`, correct both paths and run `launchctl load ~/Library/LaunchAgents/ai-router-panel.plist`.
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>ai-router-panel</string>
+  <key>WorkingDirectory</key><string>/path/to/Ai-Router-Starter</string>
+  <key>ProgramArguments</key>
+  <array><string>/path/to/python3</string><string>-m</string><string>panel</string><string>record</string></array>
+  <key>StartInterval</key><integer>900</integer>
+</dict></plist>
+```
+
+Both need Python 3.10 or later. Give the full path if `python3` is an older one.
+
+### What it reads and keeps
+
+- It reads the session logs in `~/.claude/projects` and `~/.codex/sessions`, or below `CLAUDE_CONFIG_DIR` and `CODEX_HOME`. It keeps only times, folder names, session IDs, counts and limit percentages. Prompts, replies, commands and file contents are never stored.
+- Its database, a daily copy and the key are in `~/.local/state/ai-router-panel`. The configuration is `~/.config/ai-router-panel/config.json`. Delete both folders to remove everything.
+- The panel makes no network requests. Codex writes its limits into its own logs, so that reading is as old as your last Codex session. For Claude, the panel starts your installed `claude`, which asks Anthropic for your limits without running a model. This happens every 10 minutes at most. Set `"claude_limits": false` in the configuration to switch it off.
+- The request to `claude` is not officially documented. If it stops working after an update, the panel shows the age of the last reading or “no current reading”.
+
+### Give the router your real limits
+
+```sh
+python3 -m panel budgets --config example.json --out live.json
+python3 -B routing.py --config live.json
+```
+
+The first command copies a scenario and replaces the figures of `claude` and `codex` with your weekly limits. A provider whose 5-hour limit is used up is added to `blocked`. Other providers keep the figures you gave them. If a current reading is missing, the command says so and writes nothing. If you use only one of the two agents, remove the other from your scenario first.
+
 ## Scope
 
 `Budget(left, elapsed)` takes two percentages from 0 to 100. Each provider has one weekly window. In the Python API a missing reading gives a neutral 50% for scoring and skips the minimum quota check. The simulation assumes all supplied readings are current.
 
-The example covers routing decisions and validation. Connecting live providers, running generated code, isolating processes and managing a work queue are outside its scope. See [test_demo.py](test_demo.py) for the cases covered.
+The examples cover routing decisions and validation. The panel covers time and limits of Claude Code and Codex on one computer. Sending tasks to live providers, running generated code, isolating processes and managing a work queue are outside their scope. See [test_demo.py](test_demo.py) and [panel/tests](panel/tests) for the cases covered.
 
 ## Possible next steps
 
