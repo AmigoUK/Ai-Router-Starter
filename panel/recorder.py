@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS periods(agent TEXT, log TEXT, start REAL, end REAL, P
 CREATE TABLE IF NOT EXISTS logs(agent TEXT, log TEXT, session TEXT, folder TEXT, project TEXT, main INTEGER,
     born REAL, inode INTEGER, offset INTEGER, skipping INTEGER, start REAL, last REAL, seen REAL,
     PRIMARY KEY(agent, log));
+CREATE TABLE IF NOT EXISTS readings(agent TEXT, minutes INTEGER, left REAL, reset REAL, read_at REAL,
+    PRIMARY KEY(agent, minutes));
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value REAL);
 INSERT OR IGNORE INTO meta VALUES('created', CAST(strftime('%s', 'now') AS REAL));
 """
