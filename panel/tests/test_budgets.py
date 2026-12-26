@@ -137,11 +137,19 @@ class Command(Home):
 
     def test_all_logs_have_to_be_read(self):
         self.store()
-        for result in (None, {"events": 1, "complete": False, "failed": 0}):
+        for result in (None, {"events": 1, "complete": False, "failed": 0, "waiting": 0},
+                       {"events": 1, "complete": True, "failed": 0, "waiting": 1}):
             with mock.patch("panel.recorder.record", return_value=result):
                 self.assertEqual(self.budgets(), 1)
             self.assertIn("again", self.said[-1])
             self.assertFalse(self.out.exists())
+
+    def test_unreadable_logs_are_told(self):
+        self.store()
+        done = {"events": 1, "complete": True, "failed": 2, "waiting": 0}
+        with mock.patch("panel.recorder.record", return_value=done), mock.patch("sys.stderr") as errors:
+            self.assertEqual(self.budgets(), 0)
+        self.assertIn("2 logs could not be read", "".join(call.args[0] for call in errors.write.call_args_list))
 
     def test_the_input_is_never_overwritten(self):
         self.store()

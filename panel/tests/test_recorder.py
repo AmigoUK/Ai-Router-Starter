@@ -89,7 +89,7 @@ class Logs(unittest.TestCase):
         log = self.logs / "p/s1.jsonl"
         write(log, [claude(BASE), claude(BASE + 100), "{broken", "[1]", '"text"',
                     claude(BASE + 200), claude(BASE + 1000)])
-        self.assertEqual(self.collect(), {"events": 4, "complete": True, "failed": 0})
+        self.assertEqual(self.collect(), {"events": 4, "complete": True, "failed": 0, "waiting": 0})
         two = [(BASE, BASE + 200), (BASE + 1000, BASE + 1000)]
         self.assertEqual(self.periods(), two)
         self.assertEqual(self.collect()["events"], 0)
@@ -249,6 +249,16 @@ class Logs(unittest.TestCase):
             self.collect()
             self.assertEqual(self.projects()["p/a.jsonl"], str(repo))
 
+    def test_returning_session_with_a_time_ahead(self):
+        log = self.logs / "p/a.jsonl"
+        for at, session, folder in ((BASE, "one", "/w/website"), (BASE + 50, "two", "/w/api"), (NOW + 120, "one", "/w/x")):
+            write(log, [claude(at, session=session, folder=folder)], "w")
+            self.collect()
+        self.collect(NOW + 120)
+        found = self.db.execute("SELECT session, project FROM logs ORDER BY session").fetchall()
+        self.assertEqual(found, [("one", "/w/website"), ("two", "/w/api")])
+        self.assertEqual(len(self.periods()), 3)
+
     def test_rewritten_log_that_is_not_shorter(self):
         log = self.logs / "p/a.jsonl"
         write(log, [claude(BASE)])
@@ -263,7 +273,8 @@ class Logs(unittest.TestCase):
 
     def test_clock_set_back(self):
         write(self.logs / "p/a.jsonl", [claude(NOW + 120), claude(NOW + 130)])
-        self.assertTrue(self.collect()["complete"])
+        result = self.collect()
+        self.assertEqual((result["complete"], result["waiting"]), (True, 1))
         self.assertEqual(self.periods(), [])
         self.collect(NOW + 120)
         self.assertEqual(self.periods(), [(NOW + 120, NOW + 130)])

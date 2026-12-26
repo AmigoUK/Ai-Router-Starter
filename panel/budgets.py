@@ -74,7 +74,7 @@ def write_budgets(paths, configuration, source, target, now=None):
     except (OSError, ValueError, RecursionError) as error:
         raise config.ConfigError(f"{source}: {error}") from None
     result = config.refresh(paths, configuration, now, claude="claude" in scenario["providers"])
-    if "codex" in scenario["providers"] and not (result and result["complete"]):
+    if "codex" in scenario["providers"] and not (result and result["complete"] and not result["waiting"]):
         # An unread log can hold a newer reading.
         raise BudgetError("Not all logs have been read yet. Nothing was written. Try again in a minute.")
     with contextlib.closing(recorder.connect(paths.database)) as connection:
@@ -88,6 +88,8 @@ def write_budgets(paths, configuration, source, target, now=None):
     except BudgetError as error:
         reason = f" ({state})" if str(error).startswith("claude") and state != "ok" else ""
         raise BudgetError(f"{error}{reason}. Nothing was written.") from None
+    if result and result["failed"]:
+        notes.append(f"{result['failed']} logs could not be read, so a newer Codex reading may be missing")
     descriptor, part = tempfile.mkstemp(dir=target.parent, prefix=".budgets-", suffix=".json")
     try:
         with open(descriptor, "w", encoding="utf-8") as file:

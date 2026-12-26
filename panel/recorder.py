@@ -162,7 +162,8 @@ def _rename(connection, agent, old, new):
 
 
 def _read(connection, agent, log, descriptor, now, until, watcher):
-    """Add what one log gained. Returns (events, whether its end was reached, whether there was anything to read)."""
+    """Add what one log gained. Returns (events, whether its end was reached, whether there was anything to read, whether
+    an event ahead of the clock has to wait)."""
     info = os.fstat(descriptor)
     row = connection.execute(
         "SELECT session, folder, project, born, inode, offset, skipping, start, last, mtime, mark FROM logs "
@@ -171,18 +172,21 @@ def _read(connection, agent, log, descriptor, now, until, watcher):
         row or ("", "", None, 0, None, 0, 0, None, None, None, None))
     before = None
     if row and inode == info.st_ino and position == info.st_size and mtime == info.st_mtime_ns:
-        return 0, True, False
+        return 0, True, False, False
     if row and (inode != info.st_ino or position > info.st_size or mark != _mark(descriptor, position)):
         # A new, shortened or rewritten file is read from its start.
         before, session, folder, project, born, position, skipping, start = session, "", "", None, 0, 0, 0, None
     period = None if start is None else (start, last)
     parse_event = codex_event if agent == "codex" else claude_event
-    end, events, done, touched = position, 0, True, {}
+    end, events, done, waits, touched = position, 0, True, False, {}
     with open(descriptor, "rb", closefd=False) as file:
         for reached, line, piece in _lines(file, position, bool(skipping)):
             entry = _parse(line)
             event = parse_event(entry)
             if event and now + 60 < event[0] <= now + WAIT:
+                if before is not None:  # the old log keeps its place until this one can be read
+                    return 0, True, False, True
+                waits = True
                 break
             end, skipping = reached, piece
             if time.monotonic() > until or end - position > SHARE:
@@ -224,7 +228,7 @@ def _read(connection, agent, log, descriptor, now, until, watcher):
              int(skipping), *(period or (None, None)), now, info.st_mtime_ns, _mark(descriptor, end)))
         if watcher:
             watcher.save(connection)
-    return events, done, True
+    return events, done, True, waits
 
 
 def _find(root, on_error, until):
@@ -278,14 +282,14 @@ def collect(connection, sources, home, now=None, seconds=45, watcher=None):
     with entry(agent, entry, at) and stores what it found with save(connection) in the transaction of the log."""
     now = time.time() if now is None else now
     until = time.monotonic() + seconds
-    failed, events, good, read, complete = 0, 0, 0, 0, True
+    failed, events, good, read, waiting, complete = 0, 0, 0, 0, 0, True
 
     def on_error(_):
         nonlocal failed
         failed += 1
 
     seen = {(agent, log): at for agent, log, at in connection.execute("SELECT agent, log, seen FROM logs")}
-    waiting = []
+    logs = []
     for number, source in enumerate(sources):
         if not Path(source.root).is_dir():
             continue
@@ -293,8 +297,8 @@ def collect(connection, sources, home, now=None, seconds=45, watcher=None):
         complete = complete and whole
         for parts in found:
             log = _text("/".join(parts))
-            waiting.append((seen.get((source.agent, log), 0), number, parts, log, source))
-    for _, _, parts, log, source in sorted(waiting, key=lambda item: item[:3]):
+            logs.append((seen.get((source.agent, log), 0), number, parts, log, source))
+    for _, _, parts, log, source in sorted(logs, key=lambda item: item[:3]):
         if read and time.monotonic() > until:
             complete = False
             break
@@ -303,7 +307,7 @@ def collect(connection, sources, home, now=None, seconds=45, watcher=None):
             try:
                 if not stat.S_ISREG(os.fstat(descriptor).st_mode):
                     continue
-                count, done, any_new = _read(connection, source.agent, log, descriptor, now, until, watcher)
+                count, done, any_new, waits = _read(connection, source.agent, log, descriptor, now, until, watcher)
             finally:
                 os.close(descriptor)
         except (OSError, ValueError, OverflowError, sqlite3.Error):
@@ -312,6 +316,7 @@ def collect(connection, sources, home, now=None, seconds=45, watcher=None):
         good += 1
         events += count
         read += any_new
+        waiting += waits
         complete = complete and done
     _find_projects(connection, home, complete)
     with connection:
@@ -319,7 +324,7 @@ def collect(connection, sources, home, now=None, seconds=45, watcher=None):
         if good or not failed:
             values["recorded"] = now
         connection.executemany("INSERT OR REPLACE INTO meta VALUES(?,?)", values.items())
-    return {"events": events, "complete": complete, "failed": failed}
+    return {"events": events, "complete": complete, "failed": failed, "waiting": waiting}
 
 
 def backup(connection, folder, now, keep=30):
