@@ -6,18 +6,19 @@ asked. An old reading always says so."""
 
 import contextlib
 import json
-import math
 import os
+import selectors
 import shutil
 import signal
 import subprocess
-import threading
+import time
 from pathlib import Path
 
 from panel.recorder import moment
 
 HOUR, DAY = 3600, 86400
-FIVE_HOURS, WEEK = 300, 10080  # minutes
+FIVE_HOURS, WEEK, YEAR = 300, 10080, 527040  # minutes
+ANSWER = 5_000_000  # bytes; codex says far less
 OLD = 2400  # seconds after which a reading no longer counts as current
 NO_READING, NOT_FOUND, NOT_REPORTED = "no current reading", "claude not found", "not reported"
 SWITCHED_OFF = "switched off"
@@ -30,7 +31,8 @@ COMMAND = ["-p", "--input-format", "stream-json", "--output-format", "stream-jso
 
 
 def _number(value):
-    return type(value) in (int, float) and math.isfinite(value)
+    """A number that can be a percentage, a length or a time; the size is checked first, as an integer can be huge."""
+    return type(value) in (int, float) and -1e12 < value < 1e12
 
 
 def _codex_windows(found, names):
@@ -48,7 +50,8 @@ def _codex_windows(found, names):
             return []
         used, minutes, reset = (window.get(key) for key in names)
         reset = 0 if reset is None else reset
-        if not _number(used) or not 0 <= used <= 100 or type(minutes) is not int or minutes <= 0 or not _number(reset):
+        if not _number(used) or not 0 <= used <= 100 or type(minutes) is not int or (
+                not 0 < minutes <= YEAR) or not _number(reset) or reset < 0:
             return []
         readings.append((minutes, 100 - used, reset))
     return readings
@@ -71,6 +74,20 @@ def codex_answer(message):
     return _codex_windows(found or result.get("rateLimits"), ("limitId", "usedPercent", "windowDurationMins", "resetsAt"))
 
 
+def _lines_until(descriptor, deadline):
+    """Lines from a pipe until its end, the deadline or ANSWER bytes, whoever still holds the other side."""
+    rest, size = b"", 0
+    with selectors.DefaultSelector() as selector:
+        selector.register(descriptor, selectors.EVENT_READ)
+        while size < ANSWER and selector.select(max(0, deadline - time.monotonic())):
+            piece = os.read(descriptor, 65536)
+            if not piece:
+                return
+            size += len(piece)
+            *lines, rest = (rest + piece).split(b"\n")
+            yield from lines
+
+
 def _program(name, environment):
     """The path of an installed program, None without one."""
     return shutil.which(name, path=environment.get("PATH")) or next(
@@ -91,17 +108,10 @@ def ask_codex(environment, seconds=15):
                                    stderr=subprocess.DEVNULL, env=environment, start_new_session=True)
     except (OSError, ValueError):
         return []
-
-    def end():
-        with contextlib.suppress(OSError):
-            os.killpg(process.pid, signal.SIGKILL)
-    timer = threading.Timer(seconds, end)
-    timer.start()
     try:
         # codex ends as soon as its input ends, so the input stays open until the answer is there.
-        process.stdin.write("".join(json.dumps(request) + "\n" for request in requests).encode())
-        process.stdin.flush()
-        for line in process.stdout:
+        os.write(process.stdin.fileno(), "".join(json.dumps(request) + "\n" for request in requests).encode())
+        for line in _lines_until(process.stdout.fileno(), time.monotonic() + seconds):
             try:
                 message = json.loads(line)
             except (ValueError, RecursionError):
@@ -111,10 +121,9 @@ def ask_codex(environment, seconds=15):
     except OSError:
         pass
     finally:
-        end()
-        timer.cancel()
-        with contextlib.suppress(OSError):
-            process.stdin.close()
+        with contextlib.suppress(OSError):  # before wait(), so the number cannot belong to another program yet
+            os.killpg(process.pid, signal.SIGKILL)
+        process.stdin.close()
         process.stdout.close()
         process.wait()
     return []

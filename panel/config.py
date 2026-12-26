@@ -133,12 +133,24 @@ def save(path, data):
 
 def _is_due(connection, agent, now):
     """Whether an agent has not been asked for a while; if so, it counts as asked from now on."""
-    row = connection.execute("SELECT value FROM meta WHERE key=?", (f"{agent}_asked",)).fetchone()
-    if row and 0 <= now - row[0] < ASK_AGAIN:
-        return False
-    with connection:
-        connection.execute("INSERT OR REPLACE INTO meta VALUES(?, ?)", (f"{agent}_asked", now))
-    return True
+    with connection:  # one statement, so that of two at once only one asks
+        return connection.execute(
+            "INSERT INTO meta VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value "
+            "WHERE value > excluded.value OR value <= excluded.value - ?", (f"{agent}_asked", now, ASK_AGAIN)).rowcount == 1
+
+
+def _forget_other_profiles(connection, sources):
+    """Limits belong to an account. With other folders of an agent, what was read before is no longer true."""
+    for source in sources:
+        key, place = f"{source.agent}_logs", str(source.root)
+        row = connection.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        if row and row[0] == place:
+            continue
+        with connection:
+            if row:
+                connection.execute("DELETE FROM readings WHERE agent=?", (source.agent,))
+                connection.execute("DELETE FROM meta WHERE key IN (?, ?)", (source.agent, f"{source.agent}_asked"))
+            connection.execute("INSERT OR REPLACE INTO meta VALUES(?, ?)", (key, place))
 
 
 def refresh(paths, configuration, now=None, ask=("claude", "codex"), seconds=45):
@@ -146,6 +158,8 @@ def refresh(paths, configuration, now=None, ask=("claude", "codex"), seconds=45)
     each if it is allowed, in use and due."""
     now = time.time() if now is None else now
     sources = paths.sources
+    with contextlib.closing(recorder.connect(paths.database)) as connection:
+        _forget_other_profiles(connection, sources)
     result = recorder.record(paths.state, sources, paths.home, now, limits.CodexWatcher(), seconds)
     agents = [s.agent for s in sources if s.agent in ask and configuration[f"{s.agent}_limits"]]
     if not agents:

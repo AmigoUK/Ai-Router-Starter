@@ -51,7 +51,8 @@ class Codex(unittest.TestCase):
 
     def test_a_wrong_window_refuses_the_whole_reading(self):
         for bad in ((101, WEEK, RESET), (-1, WEEK, RESET), ("x", WEEK, RESET), (float("nan"), WEEK, RESET),
-                    (True, WEEK, RESET), (10, 0, RESET), (10, "300", RESET), (10, WEEK, "soon")):
+                    (True, WEEK, RESET), (10, 0, RESET), (10, "300", RESET), (10, WEEK, "soon"),
+                    (10, 2 ** 63, RESET), (10, WEEK, 10 ** 400), (10 ** 400, WEEK, RESET), (10, WEEK, -1)):
             self.assertEqual(limits.codex_reading(codex(primary=bad, secondary=(1, FIVE, NOW))), [], bad)
         self.assertEqual(limits.codex_reading(codex(primary=(0, WEEK, None))), [(WEEK, 100, 0)])
 
@@ -66,7 +67,7 @@ class Claude(unittest.TestCase):
     def test_unknown_answers(self):
         empty = json.dumps({"type": "control_response", "response": {"request_id": "get_usage", "subtype": "success"}})
         for text in ("", "not json", "[1]\nnull\n3", answer(subtype="error"), answer(), empty,
-                     answer(seven_day=("x", None)), answer(seven_day=(400, None))):
+                     answer(seven_day=("x", None)), answer(seven_day=(400, None)), answer(seven_day=(10 ** 400, None))):
             self.assertEqual(limits.claude_answer(text), ("no current reading", []), text)
 
     def ask(self, environment=None, found="/x/claude", **result):
@@ -140,6 +141,21 @@ class AskCodex(unittest.TestCase):
         started = time.monotonic()
         self.assertEqual(self.ask("time.sleep(60)", seconds=1), [])
         self.assertLess(time.monotonic() - started, 8)
+
+    def test_a_helper_in_a_session_of_its_own(self):
+        started = time.monotonic()
+        self.assertEqual(self.ask("""
+            if os.fork():
+                sys.exit()
+            os.setsid()
+            time.sleep(6)
+            """, seconds=1), [])
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_endless_output(self):
+        started = time.monotonic()
+        self.assertEqual(self.ask("while True: print('x' * 1000)", seconds=1), [])
+        self.assertLess(time.monotonic() - started, 5)
 
     def test_no_program(self):
         with mock.patch("panel.limits.PLACES", ()):

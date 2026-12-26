@@ -1,10 +1,11 @@
 import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from panel import limits
+from panel import config, limits
 from panel.__main__ import main
 from panel.config import ConfigError, Paths, defaults, load, local_timezone, refresh, save
 from panel.recorder import connect
@@ -240,6 +241,35 @@ class Refresh(Home):
         self.assertEqual(self.codex.call_count, 0)
         self.ask(NOW + 600, codex=[(limits.WEEK, 100, 0)])
         self.assertEqual(self.latest(), {"codex": [(limits.WEEK, 100, 0, NOW + 600)]})
+
+    def test_another_profile_never_shows_the_limits_of_the_first(self):
+        for name in ("a", "b"):
+            (self.home / name / "sessions").mkdir(parents=True)
+            (self.home / name / "projects").mkdir()
+        self.paths = Paths(self.home, {"CODEX_HOME": f"{self.home}/a", "CLAUDE_CONFIG_DIR": f"{self.home}/a"})
+        self.ask(NOW, codex=[(limits.WEEK, 90, 0)])
+        self.assertEqual(set(self.latest()), {"claude", "codex"})
+        self.paths = Paths(self.home, {"CODEX_HOME": f"{self.home}/b", "CLAUDE_CONFIG_DIR": f"{self.home}/a"})
+        self.assertEqual(self.ask(NOW + 60), 0)  # the profile of claude is the same
+        self.assertEqual(self.codex.call_count, 1)
+        self.assertEqual(set(self.latest()), {"claude"})
+
+    def test_two_at_once_ask_only_once(self):
+        self.add_logs("website")
+        self.ask(NOW, ask=())
+        barrier, due = threading.Barrier(4), []
+
+        def claim():
+            db = connect(self.paths.database)
+            barrier.wait()
+            due.append(config._is_due(db, "codex", NOW))
+            db.close()
+        threads = [threading.Thread(target=claim) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(sorted(due), [False, False, False, True])
 
     def test_newest_codex_reading_is_kept_with_its_time(self):
         def window(used):
