@@ -7,11 +7,13 @@ if sys.version_info < (3, 10) or sys.platform == "win32":
 
 import argparse
 import contextlib
+import errno
 import os
 import sqlite3
+import threading
 from pathlib import Path
 
-from panel import budgets, config, recorder
+from panel import budgets, config, recorder, server
 
 
 def parser():
@@ -60,6 +62,27 @@ def record(paths, write):
     return 0
 
 
+def run(panel, port, write, record=True):
+    """Serve the panel until Ctrl+C."""
+    try:
+        running = server.serve(panel, port)
+    except OSError as error:
+        if error.errno != errno.EADDRINUSE:
+            raise
+        write(f"Port {port} is in use. Is the panel running already? Otherwise change port in {panel.paths.config}")
+        return 1
+    stop = threading.Event()
+    with contextlib.closing(running.socket):
+        write(f"Open http://127.0.0.1:{running.server_address[1]}/{panel.key}")
+        write("Ctrl+C ends it.")
+        if record:
+            threading.Thread(target=panel.keep_recording, args=(stop,), daemon=True).start()
+        with contextlib.suppress(KeyboardInterrupt):
+            running.serve_forever()
+        stop.set()
+    return 0
+
+
 def main(arguments=None, paths=None, read=input, write=print):
     options = parser().parse_args(arguments)
     paths = paths or config.Paths(Path.home(), os.environ)
@@ -76,8 +99,9 @@ def main(arguments=None, paths=None, read=input, write=print):
         if not paths.config.exists():
             write("Run python3 -m panel setup first, or python3 -m panel --demo to look around.")
             return 2
-        config.load(paths.config)
-        return 0
+        configuration = config.load(paths.config)
+        recorder.connect(paths.database).close()
+        return run(server.Panel(paths, configuration), configuration["port"], write)
     except config.ConfigError as error:
         write(str(error))
         return 2
