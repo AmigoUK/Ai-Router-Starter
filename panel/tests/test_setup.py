@@ -20,6 +20,11 @@ class Home(unittest.TestCase):
         self.home = Path(folder.name).resolve()
         self.paths = Paths(self.home, {"TZ": "Europe/London", "PATH": "/nowhere"})
         self.said = []
+        for program in ("ask_claude", "ask_codex"):
+            answer = (limits.NOT_FOUND, []) if program == "ask_claude" else []
+            patcher = mock.patch(f"panel.limits.{program}", return_value=answer)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def add_logs(self, *names):
         for name in names:
@@ -50,7 +55,7 @@ class Home(unittest.TestCase):
 class Configuration(Home):
     def test_defaults(self):
         self.assertEqual(defaults(self.paths), {"title": "AI panel", "timezone": "Europe/London", "port": 8765,
-                                                "claude_limits": True, "projects": {}})
+                                                "claude_limits": True, "codex_limits": True, "projects": {}})
 
     def test_save_and_load(self):
         data = {**defaults(self.paths), "title": "Łódź", "projects": {"/w/a": "Shop"}}
@@ -64,7 +69,7 @@ class Configuration(Home):
         good = defaults(self.paths)
         cases = [("port", 0), ("port", 70000), ("port", "8765"), ("port", True), ("title", ""), ("title", 5),
                  ("timezone", "Europe/Nowhere"), ("timezone", "Europe"), ("timezone", "../x"), ("timezone", ""),
-                 ("claude_limits", "yes"), ("projects", []), ("projects", {"/w/a": ""}), ("projects", {"a": "x"}),
+                 ("claude_limits", "yes"), ("codex_limits", 1), ("projects", []), ("projects", {"/w/a": ""}), ("projects", {"a": "x"}),
                  ("projects", {"/w/a": "/w/b"}),
                  ("colour", "red")]
         for field, value in cases:
@@ -84,7 +89,14 @@ class Configuration(Home):
     def test_missing_fields_get_their_defaults(self):
         save(self.paths.config, {"title": "Mine", "timezone": "UTC"})
         self.assertEqual(load(self.paths.config), {"title": "Mine", "timezone": "UTC", "port": 8765,
-                                                   "claude_limits": True, "projects": {}})
+                                                   "claude_limits": True, "codex_limits": True, "projects": {}})
+
+    def test_codex_follows_an_earlier_no(self):
+        """Who switched the question to Anthropic off before 1.2.1 is not made to ask OpenAI."""
+        save(self.paths.config, {"claude_limits": False})
+        self.assertFalse(load(self.paths.config)["codex_limits"])
+        save(self.paths.config, {"claude_limits": False, "codex_limits": True})
+        self.assertTrue(load(self.paths.config)["codex_limits"])
 
     def test_time_zone_of_the_computer(self):
         link, plain = self.home / "localtime", self.home / "plain"
@@ -118,28 +130,28 @@ class Setup(Home):
 
     def test_answers_are_kept_for_the_next_time(self):
         self.add_logs("website")
-        answers = ["My panel", "UTC", "9000", "n", "1=Shop", ""]
+        answers = ["My panel", "UTC", "9000", "n", "n", "1=Shop", ""]
         self.assertEqual(self.run_panel("setup", answers=answers), 0)
-        expected = {"title": "My panel", "timezone": "UTC", "port": 9000, "claude_limits": False,
+        expected = {"title": "My panel", "timezone": "UTC", "port": 9000, "claude_limits": False, "codex_limits": False,
                     "projects": {str(self.home / "website"): "Shop"}}
         self.assertEqual(self.configuration(), expected)
-        self.assertEqual(self.run_panel("setup", answers=[""] * 5), 0)
+        self.assertEqual(self.run_panel("setup", answers=[""] * 6), 0)
         self.assertEqual(self.configuration(), expected)
 
     def test_wrong_answers_are_asked_again(self):
         self.add_logs("website")
-        answers = ["", "Mars", "UTC", "70000", "x", "9000", "maybe", "y", "9=x", "x", "0=y", "1=/w/x", ""]
+        answers = ["", "Mars", "UTC", "70000", "x", "9000", "maybe", "y", "", "9=x", "x", "0=y", "1=/w/x", ""]
         self.assertEqual(self.run_panel("setup", answers=answers), 0)
         self.assertEqual((self.configuration()["port"], self.configuration()["projects"]), (9000, {}))
 
     def test_merge_and_undo(self):
         self.add_logs("a/site", "b/site", "c/shop")
         a, b, c = (str(self.home / name) for name in ("a/site", "b/site", "c/shop"))
-        self.run_panel("setup", answers=["", "", "", "", "1=Shop", "2=Shop", ""])
+        self.run_panel("setup", answers=["", "", "", "", "", "1=Shop", "2=Shop", ""])
         self.assertEqual(self.configuration()["projects"], {a: "Shop", b: "Shop"})
-        self.run_panel("setup", answers=["", "", "", "", "1=", "2=", ""])
+        self.run_panel("setup", answers=["", "", "", "", "", "1=", "2=", ""])
         self.assertEqual(self.configuration()["projects"], {})
-        self.run_panel("setup", answers=["", "", "", "", "1=shop", ""])  # the name another project has already
+        self.run_panel("setup", answers=["", "", "", "", "", "1=shop", ""])  # the name another project has already
         self.assertEqual(self.configuration()["projects"], {a: "shop", c: "shop"})
 
     def test_interrupted(self):
@@ -164,7 +176,7 @@ class Setup(Home):
     def test_another_time_zone_moves_hours(self):
         self.run_panel("setup", "--yes")
         self.assertNotIn("move between days", self.text)
-        self.run_panel("setup", answers=["", "UTC", "", ""])
+        self.run_panel("setup", answers=["", "UTC", "", "", ""])
         self.assertIn("move between days", self.text)
 
 
@@ -190,9 +202,10 @@ class Commands(Home):
 
 
 class Refresh(Home):
-    def ask(self, now, claude=True, answer=("ok", [(limits.WEEK, 60, 0)]), **configuration):
-        with mock.patch("panel.limits.ask_claude", return_value=answer) as question:
-            refresh(self.paths, {**defaults(self.paths), **configuration}, now, claude)
+    def ask(self, now, ask=("claude", "codex"), codex=(), **configuration):
+        with mock.patch("panel.limits.ask_claude", return_value=("ok", [(limits.WEEK, 60, 0)])) as question, \
+                mock.patch("panel.limits.ask_codex", return_value=list(codex)) as self.codex:
+            refresh(self.paths, {**defaults(self.paths), **configuration}, now, ask)
         return question.call_count
 
     def latest(self):
@@ -202,7 +215,7 @@ class Refresh(Home):
 
     def test_claude_is_asked_every_ten_minutes_at_most(self):
         self.add_logs("website")
-        self.assertEqual(self.ask(NOW, claude=False), 0)
+        self.assertEqual(self.ask(NOW, ask=()), 0)
         self.assertEqual(self.ask(NOW, claude_limits=False), 0)
         self.assertEqual([self.ask(NOW), self.ask(NOW + 599), self.ask(NOW + 600)], [1, 0, 1])
         self.assertEqual(self.latest()["claude"], [(limits.WEEK, 60, 0, NOW + 600)])
@@ -213,6 +226,20 @@ class Refresh(Home):
 
     def test_claude_is_not_asked_without_its_logs(self):
         self.assertEqual(self.ask(NOW), 0)
+
+    def test_codex_is_asked_and_its_logs_stand_in(self):
+        old = {"limit_id": "codex", "primary": {"used_percent": 54.0, "window_minutes": 10080, "resets_at": 0}}
+        write(self.home / ".codex/sessions/a.jsonl", [codex_start(NOW - 900), codex(NOW - 800, rate_limits=old)])
+        self.ask(NOW, ask=("claude",))
+        self.ask(NOW, codex_limits=False)
+        self.assertEqual(self.codex.call_count, 0)
+        self.ask(NOW)  # no answer
+        self.assertEqual(self.codex.call_count, 1)
+        self.assertEqual(self.latest(), {"codex": [(limits.WEEK, 46, 0, NOW - 800)]})
+        self.ask(NOW + 599, codex=[(limits.WEEK, 100, 0)])
+        self.assertEqual(self.codex.call_count, 0)
+        self.ask(NOW + 600, codex=[(limits.WEEK, 100, 0)])
+        self.assertEqual(self.latest(), {"codex": [(limits.WEEK, 100, 0, NOW + 600)]})
 
     def test_newest_codex_reading_is_kept_with_its_time(self):
         def window(used):

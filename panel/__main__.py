@@ -37,7 +37,7 @@ def set_up(paths, accept, read, write):
     if paths.sources:
         write("Reading the logs. The first time can take a few minutes.")
     while True:
-        result = config.refresh(paths, current, claude=False)
+        result = config.refresh(paths, current, ask=())
         if result is None or result["complete"]:
             break
     with contextlib.closing(recorder.connect(paths.database)) as connection:

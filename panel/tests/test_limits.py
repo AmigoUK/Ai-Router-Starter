@@ -1,6 +1,9 @@
 import json
 import subprocess
+import sys
 import tempfile
+import textwrap
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -89,6 +92,58 @@ class Claude(unittest.TestCase):
         self.assertEqual(self.ask(side_effect=subprocess.TimeoutExpired("claude", 18))[0], failed)
         self.assertEqual(self.ask(side_effect=PermissionError())[0], failed)
         self.assertEqual(self.ask(found=None)[0], ("claude not found", []))
+
+
+class AskCodex(unittest.TestCase):
+    """With a program of our own in the place of codex."""
+
+    def ask(self, body, seconds=10, **environment):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        program = Path(folder.name) / "codex"
+        program.write_text(f"#!{sys.executable}\nimport json, os, sys, time\n{textwrap.dedent(body)}")
+        program.chmod(0o755)
+        return limits.ask_codex({"PATH": folder.name, **environment}, seconds)
+
+    def answer(self, **result):
+        return self.ask(f"""
+            asked = [json.loads(sys.stdin.readline()) for _ in range(3)]
+            assert [m["method"] for m in asked] == ["initialize", "initialized", "account/rateLimits/read"]
+            assert "OPENAI_API_KEY" not in os.environ and os.environ["CODEX_HOME"] == "/c"
+            print("a line that is not JSON")
+            print(json.dumps({{"id": 1, "result": {{}}}}))
+            print(json.dumps({{"method": "something/changed"}}))
+            print(json.dumps({{"id": 2, "result": {result!r}}}), flush=True)
+            time.sleep(60)
+            """, OPENAI_API_KEY="k", CODEX_HOME="/c")
+
+    def test_answer(self):
+        week = {"usedPercent": 30, "windowDurationMins": WEEK, "resetsAt": 5}
+        five = {"usedPercent": 1, "windowDurationMins": FIVE, "resetsAt": None}
+        started = time.monotonic()
+        self.assertEqual(self.answer(rateLimits={"limitId": "codex", "primary": week, "secondary": None}), [(WEEK, 70, 5)])
+        self.assertLess(time.monotonic() - started, 8)  # it does not wait for the program to end by itself
+        both = {"primary": five, "secondary": week}
+        self.assertEqual(self.answer(rateLimits=both), [(FIVE, 99, 0), (WEEK, 70, 5)])
+        other = {"limitId": "other-model", "primary": five}
+        self.assertEqual(self.answer(rateLimits=other, rateLimitsByLimitId={"codex": {"limitId": "codex", "primary": week}}),
+                         [(WEEK, 70, 5)])
+
+    def test_no_reading(self):
+        self.assertEqual(self.answer(rateLimits=None), [])
+        self.assertEqual(self.answer(rateLimits={"primary": {"usedPercent": 101, "windowDurationMins": 1}}), [])
+        self.assertEqual(self.ask("print(json.dumps({'id': 2, 'error': {'message': 'log in first'}}))"), [])
+        self.assertEqual(self.ask("sys.exit(1)"), [])
+        self.assertEqual(self.ask("print('[1]'); print('null')"), [])
+
+    def test_a_program_that_hangs_is_ended(self):
+        started = time.monotonic()
+        self.assertEqual(self.ask("time.sleep(60)", seconds=1), [])
+        self.assertLess(time.monotonic() - started, 8)
+
+    def test_no_program(self):
+        with mock.patch("panel.limits.PLACES", ()):
+            self.assertEqual(limits.ask_codex({"PATH": "/nowhere"}), [])
 
 
 class Rows(unittest.TestCase):

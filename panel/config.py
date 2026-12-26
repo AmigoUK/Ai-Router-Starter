@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from panel import limits, recorder
 from panel.projects import shown_names
 
-ASK_AGAIN = 600  # seconds between two questions to claude
+ASK_AGAIN = 600  # seconds between two questions to the same agent
 AGENTS = {"claude": "Claude Code", "codex": "Codex"}
 
 
@@ -58,7 +58,7 @@ def local_timezone(environment, link=Path("/etc/localtime")):
 
 def defaults(paths):
     return {"title": "AI panel", "timezone": local_timezone(paths.environment) or "UTC", "port": 8765,
-            "claude_limits": True, "projects": {}}
+            "claude_limits": True, "codex_limits": True, "projects": {}}
 
 
 def is_port(value):
@@ -79,6 +79,7 @@ CHECKS = {
     "timezone": (is_timezone, "a time zone such as Europe/London"),
     "port": (is_port, "a number between 1024 and 65535"),
     "claude_limits": (lambda value: type(value) is bool, "true or false"),
+    "codex_limits": (lambda value: type(value) is bool, "true or false"),
     "projects": (lambda value: isinstance(value, dict) and all(
         folder.startswith("/") and _is_project_name(name) for folder, name in value.items()),
         "pairs of a folder and a name of 1 to 80 characters that does not begin with /"),
@@ -108,6 +109,8 @@ def load(path):
         check, expected = CHECKS[field]
         if not check(value):
             raise ConfigError(f"{path}: {field} must be {expected}")
+    if "claude_limits" in data:  # a file from before codex could be asked: an earlier no counts for both
+        data = {"codex_limits": data["claude_limits"], **data}
     return {**defaults(Paths(Path.home(), os.environ)), **data}
 
 
@@ -128,22 +131,32 @@ def save(path, data):
         raise
 
 
-def refresh(paths, configuration, now=None, claude=True, seconds=45):
-    """Record what the logs gained, with the newest limits of Codex; then ask claude, if it is allowed and due."""
+def _is_due(connection, agent, now):
+    """Whether an agent has not been asked for a while; if so, it counts as asked from now on."""
+    row = connection.execute("SELECT value FROM meta WHERE key=?", (f"{agent}_asked",)).fetchone()
+    if row and 0 <= now - row[0] < ASK_AGAIN:
+        return False
+    with connection:
+        connection.execute("INSERT OR REPLACE INTO meta VALUES(?, ?)", (f"{agent}_asked", now))
+    return True
+
+
+def refresh(paths, configuration, now=None, ask=("claude", "codex"), seconds=45):
+    """Record what the logs gained, with the limits Codex wrote there. Then ask the agents for their present limits,
+    each if it is allowed, in use and due."""
     now = time.time() if now is None else now
     sources = paths.sources
     result = recorder.record(paths.state, sources, paths.home, now, limits.CodexWatcher(), seconds)
-    if not claude or not configuration["claude_limits"] or not any(s.agent == "claude" for s in sources):
+    agents = [s.agent for s in sources if s.agent in ask and configuration[f"{s.agent}_limits"]]
+    if not agents:
         return result
     with contextlib.closing(recorder.connect(paths.database)) as connection:
-        row = connection.execute("SELECT value FROM meta WHERE key='claude_asked'").fetchone()
-        if row and 0 <= now - row[0] < ASK_AGAIN:
-            return result
-        with connection:
-            connection.execute("INSERT OR REPLACE INTO meta VALUES('claude_asked', ?)", (now,))
-        state, readings = limits.ask_claude(paths.environment)
-        limits.claude_state(connection, state)
-        limits.store(connection, "claude", readings, now)
+        if "claude" in agents and _is_due(connection, "claude", now):
+            state, readings = limits.ask_claude(paths.environment)
+            limits.claude_state(connection, state)
+            limits.store(connection, "claude", readings, now)
+        if "codex" in agents and _is_due(connection, "codex", now):
+            limits.store(connection, "codex", limits.ask_codex(paths.environment), now)
     return result
 
 
@@ -202,13 +215,15 @@ def ask(paths, current, folders, read, write, accept=False):
     def one_of(check):
         return lambda text: text if check(text) else None
 
+    def yes_or_no(field, question):
+        return (field, question, "y" if current[field] else "n", {"y": True, "yes": True, "n": False, "no": False}.get, "y or n")
+
     new = dict(current)
     questions = [("title", "Title", current["title"], one_of(_is_name), CHECKS["title"][1]),
                  ("timezone", "Time zone", current["timezone"], one_of(is_timezone), CHECKS["timezone"][1]),
                  ("port", "Port", current["port"], number, CHECKS["port"][1]),
-                 ("claude_limits", "Let the installed claude ask Anthropic for your limits (y/n)",
-                  "y" if current["claude_limits"] else "n",
-                  {"y": True, "yes": True, "n": False, "no": False}.get, "y or n")]
+                 yes_or_no("claude_limits", "Let the installed claude ask Anthropic for your limits (y/n)"),
+                 yes_or_no("codex_limits", "Let the installed codex ask OpenAI for your limits (y/n)")]
     for field, *question in questions:
         answer = _question(read, write, *question)
         if answer is not None:

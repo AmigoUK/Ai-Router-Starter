@@ -30,7 +30,7 @@ class Running(Home):
         self.path = "/" + self.panel.key
 
     def record(self):
-        refresh(self.paths, self.settings, NOW, claude=False)
+        refresh(self.paths, self.settings, NOW, ask=())
 
     def request(self, method, path, body=None, **headers):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)

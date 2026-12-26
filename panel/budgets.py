@@ -25,9 +25,9 @@ def _age(seconds):
 
 
 def _week(agent, readings, now):
-    """(left, elapsed, age) of the weekly window now. The week of an unused limit has not begun. A Codex reading of any
-    age is used until its reset, since later use on this computer would have left a newer one, and its age is told.
-    Claude can be asked, so its reading has to be current."""
+    """(left, elapsed, age) of the weekly window now. The week of an unused limit has not begun. A Codex reading from
+    its logs is used at any age until its reset, since later use on this computer would have left a newer one, and its
+    age is told. A Claude reading has to be current."""
     newest = max((read_at for *_, read_at in readings), default=0)
     for minutes, left, reset, read_at in readings:
         if minutes != limits.WEEK or (agent == "codex" and read_at < newest):
@@ -73,7 +73,7 @@ def write_budgets(paths, configuration, source, target, now=None):
         scenario, _ = routing.load_config(source)
     except (OSError, ValueError, RecursionError) as error:
         raise config.ConfigError(f"{source}: {error}") from None
-    result = config.refresh(paths, configuration, now, claude="claude" in scenario["providers"])
+    result = config.refresh(paths, configuration, now, ask=[agent for agent in AGENTS if agent in scenario["providers"]])
     if "codex" in scenario["providers"] and not (result and result["complete"] and not result["waiting"]):
         # An unread log can hold a newer reading.
         raise BudgetError("Not all logs have been read yet. Nothing was written. Try again in a minute.")

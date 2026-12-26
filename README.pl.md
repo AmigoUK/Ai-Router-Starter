@@ -31,7 +31,7 @@ python3 -m panel           # wypisuje adres panelu
 
 - Zapisuje tylko godziny, nazwy folderów, identyfikatory sesji, liczniki i procenty limitów. Nie zapisuje poleceń, odpowiedzi ani treści plików.
 - Claude Code domyślnie usuwa logi po 30 dniach. Jeśli panel nie działa stale, dodaj do crona `python3 -m panel record`. Przykład jest w [README po angielsku](README.md#keep-recording).
-- Sam panel nie łączy się z siecią. O limity Claude'a pyta zainstalowane `claude`, bez uruchamiania modelu. Można to wyłączyć w `~/.config/ai-router-panel/config.json` polem `"claude_limits": false`.
+- Sam panel nie łączy się z siecią. O limity pytają zainstalowane programy `claude` i `codex`, bez uruchamiania modelu. Można to wyłączyć w `~/.config/ai-router-panel/config.json` polami `"claude_limits": false` i `"codex_limits": false`.
 - `python3 -m panel budgets --config example.json --out live.json` wpisuje do scenariusza Twoje prawdziwe limity, a `python3 -B routing.py --config live.json` liczy na nich wybór.
 
 ## Licencja

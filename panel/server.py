@@ -84,8 +84,8 @@ class Panel:
             if self.demo:
                 return {"message": "Demo data does not change."}
             self.refresh()
-            asks = self.configuration["claude_limits"] and "claude" in self.agents
-            return {"message": "Updated." + (" Claude is asked every 10 minutes at most." if asks else "")}
+            asks = any(self.configuration[f"{agent}_limits"] for agent in self.agents)
+            return {"message": "Updated." + (" New limits are asked for every 10 minutes at most." if asks else "")}
         raise ValueError("Unknown request.")
 
     @property

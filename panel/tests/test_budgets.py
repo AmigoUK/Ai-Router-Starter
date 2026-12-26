@@ -107,6 +107,12 @@ class Command(Home):
         self.assertEqual(self.budgets(), 0)
         self.assertEqual(self.question.call_count, 0)  # asked less than ten minutes ago
 
+    def test_codex_is_asked_for_a_scenario_with_codex(self):
+        with mock.patch("panel.limits.ask_codex", return_value=[(WEEK, 88, MIDWEEK)]):
+            (self.home / ".codex/sessions").mkdir(parents=True)
+            self.assertEqual(self.budgets(), 0, self.said)
+        self.assertEqual(json.loads(self.out.read_text())["providers"]["codex"]["left"], 88)
+
     def test_nothing_is_written_without_real_figures(self):
         self.assertEqual(self.budgets(), 1)
         self.assertIn("codex", self.said[-1])
