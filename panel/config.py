@@ -1,0 +1,222 @@
+"""Where the panel keeps its files, its configuration, and the questions of `python3 -m panel setup`."""
+
+import contextlib
+import json
+import os
+import tempfile
+import time
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from panel import limits, recorder
+from panel.projects import shown_names
+
+ASK_AGAIN = 600  # seconds between two questions to claude
+AGENTS = {"claude": "Claude Code", "codex": "Codex"}
+
+
+class ConfigError(ValueError):
+    """Something in the configuration that has to be corrected by hand."""
+
+
+class Paths:
+    def __init__(self, home, environment):
+        self.home = Path(home)
+        self.environment = environment
+        self.config = self.home / ".config/ai-router-panel/config.json"
+        self.state = self.home / ".local/state/ai-router-panel"
+        self.database = self.state / "panel.db"
+        self.key = self.state / "key"
+        self.logs = [
+            recorder.Source("claude", Path(environment.get("CLAUDE_CONFIG_DIR") or self.home / ".claude") / "projects"),
+            recorder.Source("codex", Path(environment.get("CODEX_HOME") or self.home / ".codex") / "sessions")]
+
+    @property
+    def sources(self):
+        return [source for source in self.logs if source.root.is_dir()]
+
+
+def is_timezone(name):
+    try:
+        return isinstance(name, str) and bool(name) and bool(ZoneInfo(name))
+    except (KeyError, ValueError, OSError):
+        return False
+
+
+def local_timezone(environment, link=Path("/etc/localtime")):
+    """The name of the computer's time zone, None when it has none."""
+    name = environment.get("TZ", "").lstrip(":")
+    if is_timezone(name):
+        return name
+    with contextlib.suppress(OSError):
+        for target in (os.readlink(link), os.path.realpath(link)):
+            name = target.partition("zoneinfo/")[2]
+            if is_timezone(name):
+                return name
+    return None
+
+
+def defaults(paths):
+    return {"title": "AI panel", "timezone": local_timezone(paths.environment) or "UTC", "port": 8765,
+            "claude_limits": True, "projects": {}}
+
+
+def is_port(value):
+    return type(value) is int and 1024 <= value <= 65535
+
+
+def _is_name(value):
+    return isinstance(value, str) and value == value.strip() and 0 < len(value) <= 80 and value.isprintable()
+
+
+CHECKS = {
+    "title": (_is_name, "a text of 1 to 80 characters"),
+    "timezone": (is_timezone, "a time zone such as Europe/London"),
+    "port": (is_port, "a number between 1024 and 65535"),
+    "claude_limits": (lambda value: type(value) is bool, "true or false"),
+    "projects": (lambda value: isinstance(value, dict) and all(
+        folder.startswith("/") and _is_name(name) for folder, name in value.items()),
+        "pairs of a folder and a name of 1 to 80 characters"),
+}
+
+
+def _unique(pairs):
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise ConfigError("a field appears twice")
+    return data
+
+
+def load(path):
+    """The configuration. Nothing in a wrong file is ever replaced silently."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=_unique)
+    except ConfigError as error:
+        raise ConfigError(f"{path}: {error}") from None
+    except (ValueError, RecursionError):
+        raise ConfigError(f"{path} is not valid JSON") from None
+    if not isinstance(data, dict):
+        raise ConfigError(f"{path} must hold one JSON object")
+    for field, value in data.items():
+        if field not in CHECKS:
+            raise ConfigError(f"{path}: unknown field {field}")
+        check, expected = CHECKS[field]
+        if not check(value):
+            raise ConfigError(f"{path}: {field} must be {expected}")
+    return {**defaults(Paths(Path.home(), os.environ)), **data}
+
+
+def save(path, data):
+    path = Path(path)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    descriptor, part = tempfile.mkstemp(dir=path.parent, prefix=".config-")
+    try:
+        with open(descriptor, "w", encoding="utf-8") as file:
+            file.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+        os.replace(part, path)
+    except BaseException:
+        os.unlink(part)
+        raise
+
+
+def refresh(paths, configuration, now=None, claude=True, seconds=45):
+    """Record what the logs gained, with the newest limits of Codex; then ask claude, if it is allowed and due."""
+    now = time.time() if now is None else now
+    newest = (0, [])
+
+    def on_entry(agent, entry, at):
+        nonlocal newest
+        if agent == "codex" and at >= newest[0]:
+            readings = limits.codex_reading(entry)
+            if readings:
+                newest = at, readings
+
+    sources = paths.sources
+    result = recorder.record(paths.state, sources, paths.home, now, on_entry, seconds)
+    with contextlib.closing(recorder.connect(paths.database)) as connection:
+        limits.store(connection, "codex", newest[1], newest[0])
+        if not claude or not configuration["claude_limits"] or not any(s.agent == "claude" for s in sources):
+            return result
+        row = connection.execute("SELECT value FROM meta WHERE key='claude_asked'").fetchone()
+        if row and 0 <= now - row[0] < ASK_AGAIN:
+            return result
+        with connection:
+            connection.execute("INSERT OR REPLACE INTO meta VALUES('claude_asked', ?)", (now,))
+        state, readings = limits.ask_claude(paths.environment)
+        limits.claude_state(connection, state)
+        limits.store(connection, "claude", readings, now)
+    return result
+
+
+def _question(read, write, text, default, convert, expected):
+    """Ask until the answer is usable; an empty one takes the default."""
+    while True:
+        answer = read(f"{text} [{default}]: ").strip()
+        if not answer:
+            return None
+        value = convert(answer)
+        if value is not None:
+            return value
+        write(f"Please enter {expected}.")
+
+
+def _ask_projects(folders, chosen, read, write):
+    chosen = dict(chosen)
+    while folders:
+        shown = shown_names(folders, chosen)
+        for number, folder in enumerate(folders, 1):
+            write(f"  {number}. {shown[folder]}  ({folder})")
+        answer = read("Rename a project, for example 2=website. Equal names merge, 2= undoes it. Enter to finish: ")
+        if not answer.strip():
+            break
+        number, equals, name = answer.partition("=")
+        name = name.strip()
+        if not equals or not number.strip().isdecimal() or not 1 <= int(number) <= len(folders) or (
+                name and not _is_name(name)):
+            write(f"Please enter a number from 1 to {len(folders)}, = and a name of at most 80 characters.")
+            continue
+        folder = folders[int(number) - 1]
+        chosen.pop(folder, None)
+        if name:
+            # The same name as another project means one project: both keep it, whatever is added later.
+            chosen |= {other: name for other, present in shown.items() if present == name}
+            chosen[folder] = name
+    return chosen
+
+
+def ask(paths, current, folders, read, write, accept=False):
+    """The new configuration. accept: take all defaults without a question."""
+    if not paths.sources:
+        write("No Claude Code or Codex logs found. Looked in " + " and ".join(str(s.root) for s in paths.logs) + ".")
+    else:
+        write("Found: " + ", ".join(AGENTS[source.agent] for source in paths.sources))
+    if current["timezone"] == "UTC" and local_timezone(paths.environment) is None:
+        write("The name of this computer's time zone could not be read, so UTC is suggested.")
+    if accept:
+        for folder, name in shown_names(folders, current["projects"]).items():
+            write(f"  {name}  ({folder})")
+        return current
+
+    def number(text):
+        return int(text) if text.isdecimal() and is_port(int(text)) else None
+
+    def one_of(check):
+        return lambda text: text if check(text) else None
+
+    new = dict(current)
+    questions = [("title", "Title", current["title"], one_of(_is_name), CHECKS["title"][1]),
+                 ("timezone", "Time zone", current["timezone"], one_of(is_timezone), CHECKS["timezone"][1]),
+                 ("port", "Port", current["port"], number, CHECKS["port"][1]),
+                 ("claude_limits", "Let the installed claude ask Anthropic for your limits (y/n)",
+                  "y" if current["claude_limits"] else "n",
+                  {"y": True, "yes": True, "n": False, "no": False}.get, "y or n")]
+    for field, *question in questions:
+        answer = _question(read, write, *question)
+        if answer is not None:
+            new[field] = answer
+    if new["timezone"] != current["timezone"] and paths.config.exists():
+        write("With another time zone, hours that are already recorded can move between days and months.")
+    if folders:
+        write("Projects:")
+    new["projects"] = _ask_projects(folders, current["projects"], read, write)
+    return new

@@ -110,7 +110,11 @@ def connect(path, readonly=False):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     path.touch(mode=0o600)
     connection = sqlite3.connect(path, timeout=15)
-    connection.executescript(TABLES)
+    try:
+        connection.executescript(TABLES)
+    except sqlite3.Error:
+        connection.close()
+        raise
     return connection
 
 

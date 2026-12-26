@@ -1,0 +1,84 @@
+"""python3 -m panel: hours per project and the limits of Claude Code and Codex, on this computer only."""
+
+import sys
+
+if sys.version_info < (3, 10) or sys.platform == "win32":
+    sys.exit("The panel needs Python 3.10 or later on Linux or macOS.")
+
+import argparse
+import contextlib
+import os
+import sqlite3
+from pathlib import Path
+
+from panel import config, recorder
+
+
+def parser():
+    result = argparse.ArgumentParser(prog="python3 -m panel", description=__doc__)
+    commands = result.add_subparsers(dest="command", metavar="command")
+    setup = commands.add_parser("setup", help="answer a few questions, or change earlier answers")
+    setup.add_argument("--yes", action="store_true", help="accept all defaults")
+    commands.add_parser("record", help="record once and end, for cron or launchd")
+    return result
+
+
+def set_up(paths, accept, read, write):
+    exists = paths.config.exists()
+    current = config.load(paths.config) if exists else config.defaults(paths)
+    if paths.sources:
+        write("Reading the logs. The first time can take a few minutes.")
+    while True:
+        result = config.refresh(paths, current, claude=False)
+        if result is None or result["complete"]:
+            break
+    with contextlib.closing(recorder.connect(paths.database)) as connection:
+        folders = [folder for folder, in connection.execute(
+            "SELECT DISTINCT project FROM logs WHERE project <> '' ORDER BY project")]
+    config.save(paths.config, config.ask(paths, current, folders, read, write, accept))
+    write(f"Saved in {paths.config}")
+    write("Start the panel with: python3 -m panel")
+    return 0
+
+
+def record(paths, write):
+    configuration = config.load(paths.config) if paths.config.exists() else config.defaults(paths)
+    result = config.refresh(paths, configuration)
+    if result is None:
+        write("Another recording is running")
+        return 0
+    write(f"{result['events']} events recorded"
+          + ("" if result["complete"] else ", more to read")
+          + (f", {result['failed']} logs could not be read" if result["failed"] else ""))
+    return 0
+
+
+def main(arguments=None, paths=None, read=input, write=print):
+    options = parser().parse_args(arguments)
+    paths = paths or config.Paths(Path.home(), os.environ)
+    try:
+        if options.command == "setup":
+            return set_up(paths, options.yes, read, write)
+        if options.command == "record":
+            return record(paths, write)
+        if not paths.config.exists():
+            write("Run python3 -m panel setup first, or python3 -m panel --demo to look around.")
+            return 2
+        config.load(paths.config)
+        return 0
+    except config.ConfigError as error:
+        write(str(error))
+        return 2
+    except (KeyboardInterrupt, EOFError):
+        write("\nStopped. The configuration was not changed.")
+        return 1
+    except sqlite3.Error as error:
+        write(f"{paths.database} could not be used: {error}. Copies are in {paths.state / 'copies'}.")
+        return 1
+    except OSError as error:
+        write(f"{error.filename or paths.state}: {error.strerror}")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
