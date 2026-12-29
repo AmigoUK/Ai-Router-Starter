@@ -11,6 +11,8 @@ python3 -B -m unittest -v
 python3 -B routing.py
 ```
 
+GitHub Actions uruchamia testy na Ubuntu z Pythonem 3.10 i 3.14. Na macOS uruchom pierwsze polecenie lokalnie dla obu wersji Pythona.
+
 Program wypisuje kolejne rozważane kandydatury w formacie (identyfikator, punkty, decyzja). W przykładzie kod dostaje GLM (zai). W recenzji Codex jest zablokowany, wybrany zostaje kolejny w rankingu Gemini. GLM jako autor jest wykluczony. W example.json ustaw review_blocked na [] i sprawdź, co się stanie. Potem zmień 20 na 50 w danych Claude i porównaj wybór autora.
 
 - routing.py obsługuje role code, review i własne role, progi, tempo i pomijanie autorów. Budget(left, elapsed) przyjmuje procent pozostałego limitu i procent czasu, który upłynął od początku tygodniowego okna. W API Pythona brak wpisu oznacza brak pomiaru. Wynik None oznacza brak uprawnionego kandydata. Wywołujący musi wtedy wstrzymać pracę.

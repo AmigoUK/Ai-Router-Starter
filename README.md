@@ -15,7 +15,7 @@ python3 -B -m unittest -v
 python3 -B routing.py
 ```
 
-The first command runs the tests of the examples and the panel. The second prints the decisions made by the router.
+The first command runs the tests of the examples and the panel. The second prints the decisions made by the router. GitHub Actions tests Python 3.10 and 3.14 on Ubuntu. Run the same test command locally on macOS with each Python version.
 
 ```text
 code [('zai', 41.0, 'selected')]
